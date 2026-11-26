@@ -1,0 +1,308 @@
+"""Local HTTP server: serves the editor UI, the JSON API and media files.
+
+It listens on 127.0.0.1 only. POST requests must carry an `X-TM: 1` header,
+which a web page from another site cannot send without our permission, and
+the Host header must be localhost, which blocks DNS-rebinding tricks.
+"""
+import json
+import mimetypes
+import os
+import platform
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import traceback
+import urllib.parse
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import textimg, tts
+from .editor import Editor
+from .media import MediaError
+from .model import OpError
+from .render import RenderError
+from .tts import TTSError
+
+WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+DEFAULT_PORT = int(os.environ.get("TM_PORT", "8765"))
+USER_ERRORS = (OpError, MediaError, RenderError, TTSError, KeyError, ValueError)
+
+
+def pick_files():
+    """Show the system file chooser and return the chosen paths."""
+    if platform.system() == "Darwin":
+        script = ('set f to choose file with prompt "Import media" with multiple selections allowed\n'
+                  'set out to ""\nrepeat with x in f\nset out to out & POSIX path of x & linefeed\nend repeat\n'
+                  'return out')
+        p = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    elif shutil.which("zenity"):
+        p = subprocess.run(["zenity", "--file-selection", "--multiple", "--separator=\n", "--title=Import media"],
+                           capture_output=True, text=True)
+    elif shutil.which("kdialog"):
+        p = subprocess.run(["kdialog", "--getopenfilename", os.path.expanduser("~"), "--multiple", "--separate-output"],
+                           capture_output=True, text=True)
+    else:
+        raise OpError("no file chooser available; drop files on the media panel instead")
+    return [l for l in p.stdout.splitlines() if l.strip()] if p.returncode == 0 else []
+
+
+def reveal(path):
+    if platform.system() == "Darwin":
+        subprocess.Popen(["open", "-R", path])
+    else:
+        subprocess.Popen(["xdg-open", os.path.dirname(path)])
+
+
+class Handler(BaseHTTPRequestHandler):
+    editor: Editor = None
+    port = DEFAULT_PORT
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        if os.environ.get("TM_LOG"):
+            sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+    # ---------- helpers ----------
+
+    def _host_ok(self):
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        return host in ("127.0.0.1", "localhost", "[::1]")
+
+    def _send(self, code, body, ctype="application/json", extra=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        elif isinstance(body, str):
+            body = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json_body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(n) if n else b"{}"
+        return json.loads(raw or b"{}")
+
+    def _file(self, path, ctype=None, cache=False):
+        if not path or not os.path.isfile(path):
+            return self._send(404, {"error": "not found"})
+        ctype = ctype or mimetypes.guess_type(path)[0] or "application/octet-stream"
+        size = os.path.getsize(path)
+        rng = self.headers.get("Range")
+        start, end = 0, size - 1
+        code = 200
+        if rng and rng.startswith("bytes="):
+            a, _, b = rng[6:].split(",")[0].partition("-")
+            try:
+                if a:
+                    start = int(a)
+                    end = int(b) if b else size - 1
+                else:
+                    start = max(0, size - int(b))
+                end = min(end, size - 1)
+                if start > end:
+                    raise ValueError
+                code = 206
+            except ValueError:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        length = end - start + 1
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "max-age=3600" if cache else "no-cache")
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(path, "rb") as f:
+            f.seek(start)
+            left = length
+            try:
+                while left > 0:
+                    chunk = f.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    # ---------- GET ----------
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, {"error": "bad host"})
+        url = urllib.parse.urlparse(self.path)
+        path, q = url.path, urllib.parse.parse_qs(url.query)
+        ed = self.editor
+        try:
+            if path == "/" or path == "/index.html":
+                return self._file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
+            if path.startswith("/web/"):
+                full = os.path.normpath(os.path.join(WEB, path[5:]))
+                if not full.startswith(WEB + os.sep):
+                    return self._send(404, {"error": "not found"})
+                return self._file(full)
+            if path == "/api/state":
+                with ed.lock:
+                    return self._send(200, ed.state())
+            if path == "/api/events":
+                return self._events()
+            if path == "/api/projects":
+                return self._send(200, {"root": ed.root, "projects": ed.list_projects()})
+            if path == "/api/voices":
+                return self._send(200, {"voices": tts.voices(), "default": tts.DEFAULT_VOICE})
+            if path == "/api/frame":
+                return self._send(200, ed.still(float(q["t"][0])), "image/jpeg")
+            if path.startswith("/media/"):
+                mid = path[7:]
+                return self._file(ed.media_file(mid, "src"))
+            if path.startswith("/peaks/"):
+                return self._file(ed.media_file(path[7:], "peaks"), "application/json", cache=True)
+            if path.startswith("/thumbs/"):
+                return self._file(ed.media_file(path[8:], "thumbs"), "image/jpeg", cache=True)
+            if path.startswith("/textimg/"):
+                png, w, h = ed.text_image(path[9:])
+                with open(png, "rb") as f:
+                    return self._send(200, f.read(), "image/png")
+            return self._send(404, {"error": "not found"})
+        except USER_ERRORS as e:
+            return self._send(400, {"error": _msg(e)})
+        except Exception as e:
+            traceback.print_exc()
+            return self._send(500, {"error": str(e)})
+
+    def _events(self):
+        q = self.editor.subscribe()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            with self.editor.lock:
+                first = json.dumps({"type": "state", **self.editor.state()})
+            self.wfile.write(f"data: {first}\n\n".encode())
+            self.wfile.flush()
+            while True:
+                try:
+                    msg = q.get(timeout=15)
+                    self.wfile.write(f"data: {msg}\n\n".encode())
+                except queue.Empty:
+                    self.wfile.write(b": ping\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            self.editor.unsubscribe(q)
+
+    # ---------- POST ----------
+
+    def do_POST(self):
+        if not self._host_ok() or self.headers.get("X-TM") != "1":
+            return self._send(403, {"error": "forbidden"})
+        url = urllib.parse.urlparse(self.path)
+        path, q = url.path, urllib.parse.parse_qs(url.query)
+        ed = self.editor
+        try:
+            if path == "/api/upload":
+                return self._upload(q)
+            body = self._json_body()
+            if path == "/api/op":
+                result = ed.op(body["op"], body.get("args"))
+                if body.get("wait") and body["op"] in ("add_voiceover", "update_clip", "regenerate"):
+                    ids = [r["id"] for r in (result if isinstance(result, list) else [result])
+                           if isinstance(r, dict) and r.get("type") == "voice"]
+                    ed.wait_voices(ids)
+                    with ed.lock:
+                        result = [ed.project.find_clip(i)[1] for i in ids] if isinstance(result, list) else \
+                            (ed.project.find_clip(ids[0])[1] if ids else result)
+                with ed.lock:
+                    return self._send(200, {"result": result, "rev": ed.project.rev,
+                                            "duration": ed.project.duration()})
+            if path == "/api/import":
+                return self._send(200, ed.import_paths(body["paths"]))
+            if path == "/api/pick":
+                paths = pick_files()
+                return self._send(200, ed.import_paths(paths) if paths else {"media": [], "errors": []})
+            if path == "/api/project/new":
+                return self._send(200, ed.new_project(body.get("name") or "Untitled",
+                                                      body.get("width", 1920), body.get("height", 1080),
+                                                      body.get("fps", 30)))
+            if path == "/api/project/open":
+                return self._send(200, ed.open_project(body["folder"]))
+            if path == "/api/render":
+                return self._send(200, ed.start_render(body.get("output"), float(body.get("from", 0)),
+                                                       body.get("to")))
+            if path == "/api/render/cancel":
+                return self._send(200, {"ok": ed.cancel_render()})
+            if path == "/api/reveal":
+                p = body["path"]
+                if not os.path.exists(p):
+                    raise OpError("file not found")
+                reveal(p)
+                return self._send(200, {"ok": True})
+            return self._send(404, {"error": "not found"})
+        except USER_ERRORS as e:
+            return self._send(400, {"error": _msg(e)})
+        except Exception as e:
+            traceback.print_exc()
+            return self._send(500, {"error": str(e)})
+
+    def _upload(self, q):
+        """Save a dropped file into the project's uploads folder and import it."""
+        name = os.path.basename(q.get("name", ["upload"])[0]) or "upload"
+        n = int(self.headers.get("Content-Length") or 0)
+        d = self.editor.project.subdir("uploads")
+        base, ext = os.path.splitext(name)
+        dest, i = os.path.join(d, name), 2
+        while os.path.exists(dest):
+            dest, i = os.path.join(d, f"{base}-{i}{ext}"), i + 1
+        with open(dest + ".part", "wb") as f:
+            left = n
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        os.replace(dest + ".part", dest)
+        return self._send(200, self.editor.import_paths([dest]))
+
+
+def _msg(e):
+    if isinstance(e, KeyError):
+        return f"missing argument {e.args[0]!r}"
+    return str(e)
+
+
+def serve(port=DEFAULT_PORT, open_browser=False, root=None):
+    Handler.editor = Editor(root)
+    Handler.port = port
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    httpd.daemon_threads = True
+    url = f"http://127.0.0.1:{port}/"
+    print(f"Tutorial Maker running at {url}  (projects in {Handler.editor.root})", flush=True)
+    if open_browser:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass

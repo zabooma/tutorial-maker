@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tutorial Maker</title>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<header class="top">
+  <button id="projects" class="ghost" title="Open or create a project"><span class="logo">▣</span> <span id="project-name">…</span> ▾</button>
+  <div class="group">
+    <button id="import" title="Import screen recordings, images, music or audio">Import</button>
+    <button id="add-text" title="Add a text overlay at the playhead (T)">+ Text</button>
+    <button id="add-voice" title="Add a spoken voiceover at the playhead (V)">+ Voiceover</button>
+  </div>
+  <div class="group">
+    <button id="undo" class="icon" title="Undo (⌘Z)">↶</button>
+    <button id="redo" class="icon" title="Redo (⇧⌘Z)">↷</button>
+  </div>
+  <div id="jobs" class="jobs"></div>
+  <button id="export" class="primary" title="Render the timeline to an MP4">Export</button>
+</header>
+
+<main class="work">
+  <aside id="media" class="panel media">
+    <div class="panel-title">Media</div>
+    <div id="media-list" class="media-list"></div>
+  </aside>
+  <section class="viewer">
+    <div class="canvas-wrap"><canvas id="preview" width="1920" height="1080"></canvas></div>
+    <div class="transport">
+      <button id="to-start" class="icon" title="Go to start (Home)">⏮</button>
+      <button id="play" class="icon play" title="Play (Space)">▶</button>
+      <span id="time" class="time">0:00.00 / 0:00.00</span>
+      <span class="spacer"></span>
+      <button id="split" title="Split at playhead (S)">Split</button>
+      <button id="delete" title="Delete selected (Delete)">Delete</button>
+    </div>
+  </section>
+  <aside id="inspector" class="panel inspector"></aside>
+</main>
+
+<section id="timeline" class="timeline"></section>
+
+<div id="toast" class="toast"></div>
+<div id="conn" class="conn">Reconnecting to the editor server…</div>
+<script type="module" src="/web/js/app.js"></script>
+</body>
+</html>
