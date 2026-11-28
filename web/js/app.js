@@ -259,23 +259,26 @@ async function projectsDialog() {
 let exportBox = null;
 function exportDialog() {
   if (duration() <= 0) { toast('The timeline is empty', true); return; }
-  const out = el('input', { placeholder: 'Default: the project’s exports folder', style: { width: '100%' } });
+  const out = el('input', { placeholder: 'A file name (saved in the project’s exports folder) or a full path', style: { width: '100%' } });
   const status = el('div', { class: 'export-status' });
   const body = el('div', {},
     el('p', {}, `${project().width}×${project().height}, ${project().fps} fps, ${fmtTime(duration(), false)} long. H.264 + AAC .mp4.`),
-    el('label', { class: 'field' }, el('span', {}, 'Save as (optional full path)'), out),
+    el('label', { class: 'field' }, el('span', {}, 'Save as (optional)'), out),
     status);
   const start = async () => {
+    exportBox.starting = true;
+    renderExport();
     try {
       const j = await api.post('/api/render', { output: out.value.trim() || undefined });
       store.jobs.set(j.id, j);
       exportBox.jobId = j.id;
-      renderExport();
     } catch (e) { toast(e.message, true); }
+    exportBox.starting = false;
+    renderExport();
     return false;
   };
   const m = modal('Export video', body, [['Close'], ['Export', start, 'primary']]);
-  exportBox = { status, jobId: null, m };
+  exportBox = { status, jobId: null, m, out, starting: false };
   const running = [...store.jobs.values()].find(j => j.kind === 'render' && j.status === 'running');
   if (running) { exportBox.jobId = running.id; renderExport(); }
 }
@@ -285,6 +288,11 @@ function renderExport() {
   $('export').textContent = running ? `Exporting ${Math.round(running.progress * 100)}%` : 'Export';
   if (!exportBox || !document.body.contains(exportBox.m.box)) return;
   const j = store.jobs.get(exportBox.jobId);
+  const busy = exportBox.starting || !!running;
+  const btn = exportBox.m.box.querySelector('.modal-buttons .primary');
+  btn.disabled = busy;
+  btn.textContent = busy ? 'Exporting…' : 'Export';
+  exportBox.out.disabled = busy;
   const s = exportBox.status;
   s.textContent = '';
   if (!j) return;
@@ -365,3 +373,6 @@ document.addEventListener('keydown', (e) => {
 api.get('/api/voices').then(v => { store.voices = v.voices; store.defaultVoice = v.default; })
   .catch(e => toast('Voices unavailable: ' + e.message, true));
 connect();
+
+// Lets the browser offer "Install app" (see web/sw.js).
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

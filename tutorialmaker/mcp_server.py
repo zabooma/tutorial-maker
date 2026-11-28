@@ -110,7 +110,7 @@ TOOLS = [
      "description": "Render the timeline to an MP4 (H.264/AAC). Waits up to `wait_seconds` (default 600) and returns "
                     "the file path; if still running, returns a job id for export_status.",
      "inputSchema": {"type": "object", "properties": {
-         "output": {"type": "string", "description": "Output .mp4 path (default: project exports folder)"},
+         "output": {"type": "string", "description": "File name or relative path (saved in the project's exports folder; .mp4 is added if missing), or an absolute .mp4 path. Default: a timestamped name in the exports folder"},
          "wait_seconds": {"type": "number", "default": 600}}}},
     {"name": "export_status", "description": "Progress of an export started with export_video.",
      "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
@@ -313,6 +313,19 @@ class Server:
             time.sleep(0.5)
 
 
+READ_ONLY = {"get_timeline", "list_projects", "list_voices", "get_frame", "export_status"}
+DESTRUCTIVE = {"delete_clips"}   # undoable, but removes work
+
+
+def annotate(tool):
+    """MCP tool hints, so clients can let read-only calls through without asking."""
+    name = tool["name"]
+    hints = {"readOnlyHint": name in READ_ONLY, "openWorldHint": False}
+    if name not in READ_ONLY:
+        hints["destructiveHint"] = name in DESTRUCTIVE
+    return {**tool, "annotations": hints}
+
+
 def main(port=None):
     srv = Server(port or DEFAULT_PORT)
     out = sys.stdout
@@ -345,7 +358,7 @@ def main(port=None):
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": TOOLS}
+                result = {"tools": [annotate(t) for t in TOOLS]}
             elif method == "tools/call":
                 try:
                     r = srv.call(params["name"], params.get("arguments") or {})

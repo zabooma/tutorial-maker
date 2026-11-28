@@ -154,6 +154,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/" or path == "/index.html":
                 return self._file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
+            if path == "/sw.js":   # served from the root so it controls the whole app
+                return self._file(os.path.join(WEB, "sw.js"), "text/javascript; charset=utf-8")
+            if path == "/web/manifest.webmanifest":
+                return self._file(os.path.join(WEB, "manifest.webmanifest"), "application/manifest+json")
+            if path == "/favicon.ico":
+                return self._file(os.path.join(WEB, "icons", "favicon.png"), "image/png")
             if path.startswith("/web/"):
                 full = os.path.normpath(os.path.join(WEB, path[5:]))
                 if not full.startswith(WEB + os.sep):

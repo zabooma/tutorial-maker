@@ -411,7 +411,14 @@ class Editor:
                 stamp = time.strftime("%Y%m%d-%H%M%S")
                 out = os.path.join(p.subdir("exports"), f"{slug(p.data['name'])}-{stamp}.mp4")
             else:
-                out = os.path.abspath(os.path.expanduser(out))
+                # A bare name or relative path goes in the project's exports folder;
+                # only an absolute (or ~) path saves somewhere else.
+                out = os.path.expanduser(out.strip())
+                if not os.path.isabs(out):
+                    out = os.path.join(p.subdir("exports"), out)
+                if not os.path.splitext(out)[1]:
+                    out += ".mp4"
+                out = os.path.abspath(out)
                 if os.path.splitext(out)[1].lower() != ".mp4":
                     raise OpError(f"the output must be an .mp4 file: {out}")
                 if not os.path.isdir(os.path.dirname(out)):

@@ -22,6 +22,11 @@ The editor runs at http://127.0.0.1:8765/. Projects are saved automatically
 under `~/Movies/TutorialMaker` (or `~/Videos/TutorialMaker`), one folder per
 project.
 
+To get it as its own app window with a Dock icon, use the install icon at the
+right of Chrome's or Edge's address bar (or the browser menu, under Cast, save
+and share > Install page as app). The installed app still needs the editor
+server running; if it isn't, the app says so.
+
 ## Editing
 
 - **Import**: use the Import button (system file chooser), or drop files on the
@@ -40,8 +45,8 @@ project.
   lines add a short pause; `[pause 1.5]` adds a longer one.
 - **Music**: background music is ducked automatically while voiceover plays.
   Turn this off with the "duck" checkbox on the track.
-- **Export**: renders H.264/AAC MP4 into the project's `exports` folder (or a
-  path you give).
+- **Export**: renders H.264/AAC MP4 into the project's `exports` folder. Give
+  a file name to choose the name there, or a full path to save elsewhere.
 
 | Keys | |
 |---|---|
@@ -73,6 +78,14 @@ are converted approximately.
 ```bash
 claude mcp add tutorial-maker -- ~/Projects/tutorial-maker/bin/tutorial-maker mcp
 ```
+
+```bash
+codex mcp add tutorial-maker -- ~/Projects/tutorial-maker/bin/tutorial-maker mcp
+```
+
+The Codex entry also covers Codex in the ChatGPT desktop app. Tools that only
+read (`get_timeline`, `list_projects`, `list_voices`, `get_frame`,
+`export_status`) are marked read-only, so clients can run them without asking.
 
 The MCP server talks to the running editor and starts it if needed, so an
 agent's edits show up live in the browser and can be undone there. Tools:

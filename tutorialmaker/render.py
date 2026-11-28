@@ -32,18 +32,23 @@ def _window(clip, t0, t1):
     return a - t0, a - s, b - a
 
 
-def _fades(c, skip, rel, fade, extra, setpts="setpts"):
+def _fades(c, skip, rel, fade, extra, setpts="setpts", fps=None):
     """Fade filters for a clip, possibly cut so it starts `skip` s into the clip.
 
     Timestamps are first set to the clip's own time (so a fade that is already
     under way is at the right level), then shifted to `rel` on the output.
+    For video (fps given, time base 1/fps) offsets are whole frames: a
+    fractional offset like 14.6333/TB gets truncated to the frame before, which
+    shifts the clip one frame early and leaves a black frame at its end.
     """
-    out = f",{setpts}=PTS-STARTPTS+{_f(skip)}/TB"
+    def off(x):
+        return str(round(x * fps)) if fps else f"{_f(x)}/TB"
+    out = f",{setpts}=PTS-STARTPTS+{off(skip)}"
     if c.get("fadeIn"):
         out += f",{fade}=t=in:st=0:d={_f(c['fadeIn'])}{extra}"
     if c.get("fadeOut"):
         out += f",{fade}=t=out:st={_f(max(0, c['duration'] - c['fadeOut']))}:d={_f(c['fadeOut'])}{extra}"
-    return out + f",{setpts}=PTS-STARTPTS+{_f(rel)}/TB"
+    return out + f",{setpts}=PTS-STARTPTS+{off(rel)}"
 
 
 def voice_intervals(data):
@@ -89,6 +94,11 @@ def build(project, out, t0=0.0, t1=None, still=False):
     n_in = 0
     vlast = "base"
 
+    def enable(rel, dur):
+        # Frames [rel, rel+dur), with half a frame of slack against rounding.
+        h = 0.5 / fps
+        return f"between(t,{_f(rel - h)},{_f(rel + dur - h)})"
+
     def add_input(extra):
         nonlocal n_in
         args.extend(extra)
@@ -112,14 +122,14 @@ def build(project, out, t0=0.0, t1=None, still=False):
             pre = min(pos, PRE_ROLL)
             k = add_input(["-ss", _f(pos - pre), "-t", _f(pre + dur), "-i", m["path"]])
         chain = (f"[{k}:v]scale={W}:{H}:force_original_aspect_ratio=decrease,"
-                 f"pad={W}:{H}:-1:-1:color=black,setsar=1,fps={fps},format=yuv420p")
+                 f"pad={W}:{H}:-1:-1:color=black,setsar=1,fps={fps},settb=1/{fps},format=yuv420p")
         if m["kind"] == "video":
             chain += (f",setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={_f(pre + dur)}"
                       f",trim=start={_f(pre)}:duration={_f(dur)}")
-        chain += _fades(c, skip, rel, "fade", "")
+        chain += _fades(c, skip, rel, "fade", "", fps=fps)
         chain += f"[v{k}]"
         filters.append(chain)
-        filters.append(f"[{vlast}][v{k}]overlay=eof_action=pass:enable='between(t,{_f(rel)},{_f(rel + dur)})'[o{k}]")
+        filters.append(f"[{vlast}][v{k}]overlay=eof_action=pass:enable='{enable(rel, dur)}'[o{k}]")
         vlast = f"o{k}"
         if m.get("hasAudio") and m["kind"] == "video" and not tracks["video"]["muted"] and not still:
             ka = add_input(["-ss", _f(c["in"] + skip), "-t", _f(dur), "-i", m["path"]])
@@ -135,12 +145,12 @@ def build(project, out, t0=0.0, t1=None, still=False):
             png, iw, ih = textimg.render(c, W, H, text_dir)
             x, y = textimg.position(c, iw, ih, W, H)
             k = add_input(["-loop", "1", "-framerate", str(fps), "-t", _f(dur), "-i", png])
-            chain = f"[{k}:v]format=rgba"
-            chain += _fades(c, skip, rel, "fade", ":alpha=1")
+            chain = f"[{k}:v]format=rgba,fps={fps},settb=1/{fps}"
+            chain += _fades(c, skip, rel, "fade", ":alpha=1", fps=fps)
             chain += f"[t{k}]"
             filters.append(chain)
             filters.append(f"[{vlast}][t{k}]overlay=x={x}:y={y}:eof_action=pass:"
-                           f"enable='between(t,{_f(rel)},{_f(rel + dur)})'[o{k}]")
+                           f"enable='{enable(rel, dur)}'[o{k}]")
             vlast = f"o{k}"
 
     if still:
