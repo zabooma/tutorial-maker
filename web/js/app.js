@@ -1,4 +1,4 @@
-import { store, onChange, emit, project, media, duration, findClip, track, api, op, toast, fmtTime, el, setPlayhead, clipEnd, toFrame } from './store.js';
+import { store, purl, onChange, emit, project, media, duration, findClip, track, api, op, toast, fmtTime, el, setPlayhead, clipEnd, toFrame } from './store.js';
 import * as player from './player.js';
 import * as timeline from './timeline.js';
 import * as inspector from './inspector.js';
@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 // ---------- live state from the server ----------
 
 function connect() {
-  const es = new EventSource('/api/events');
+  const es = new EventSource(purl('/api/events'));
   es.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === 'state') applyState(msg);
@@ -18,7 +18,10 @@ function connect() {
   es.onerror = () => {
     $('conn').classList.add('show');
     es.close();
-    setTimeout(connect, 1500);
+    // A project that no longer exists: go to the most recent one instead.
+    api.get('/api/state').then(() => setTimeout(connect, 1500), (e) => {
+      if (e.status === 400) location.replace('/'); else setTimeout(connect, 1500);
+    });
   };
   es.onopen = () => $('conn').classList.remove('show');
 }
@@ -94,7 +97,7 @@ function renderMedia() {
   for (const m of items) {
     const icon = m.kind === 'video' ? '🎬' : m.kind === 'image' ? '🖼' : '🎵';
     const busy = (m.kind === 'video' && !m.proxy) ? el('span', { class: 'badge', title: 'Making a preview copy for smooth scrubbing' }, 'preparing') : null;
-    const thumb = m.thumbs ? el('div', { class: 'mthumb', style: { backgroundImage: `url(/thumbs/${m.id})`,
+    const thumb = m.thumbs ? el('div', { class: 'mthumb', style: { backgroundImage: `url("${purl('/thumbs/' + m.id)}")`,
       backgroundSize: m.kind === 'image' ? 'cover' : `${(m.thumbCount || 1) * 100}% 100%` } }) : el('div', { class: 'mthumb icon' }, icon);
     const item = el('div', { class: 'media-item', draggable: 'true', title: `${m.path}\nDrag onto the timeline, or double-click to add at the end.`,
       ondragstart: (e) => { e.dataTransfer.setData('application/x-tm-media', m.id); e.dataTransfer.effectAllowed = 'copy'; },
@@ -235,15 +238,29 @@ function voiceDialog() {
   const m = modal('Add voiceover', body, [['Cancel'], ['Add (⌘↵)', add, 'primary']]);
 }
 
+// Each window shows the project named in its URL, so several can be open at once.
+async function openProject(folder, newWindow = false) {
+  try { await api.post('/api/project/open', { folder }); } catch (e) { toast(e.message, true); return; }
+  const url = '/?project=' + encodeURIComponent(folder);
+  if (newWindow) window.open(url, '_blank');
+  else if (folder !== store.key) location.href = url;
+}
+
 async function projectsDialog() {
   const r = await api.get('/api/projects');
   const name = el('input', { placeholder: 'New project name' });
   const res = el('select', {}, ...[['1920x1080', '1920×1080'], ['1280x720', '1280×720'], ['2560x1440', '2560×1440'], ['1080x1920', '1080×1920 vertical']]
     .map(([v, l]) => el('option', { value: v }, l)));
-  const list = el('div', { class: 'project-list' }, ...r.projects.map(p =>
-    el('button', { class: 'project-row' + (p.folder === store.state.folder.split('/').pop() ? ' current' : ''),
-      onclick: async () => { await api.post('/api/project/open', { folder: p.folder }).catch(e => toast(e.message, true)); m.close(); } },
-      el('span', {}, p.folder), el('small', {}, new Date(p.modified * 1000).toLocaleString()))));
+  const open = new Set(r.open);
+  const list = el('div', { class: 'project-list' }, ...r.projects.map(p => {
+    const here = p.folder === store.key;
+    return el('div', { class: 'project-row' + (here ? ' current' : '') },
+      el('button', { class: 'ghost project-open', title: 'Open in this window',
+        onclick: () => openProject(p.folder) },
+        el('span', {}, p.folder),
+        el('small', {}, (open.has(p.folder) && !here ? 'open · ' : '') + new Date(p.modified * 1000).toLocaleString())),
+      el('button', { class: 'ghost', title: 'Open in a new window', onclick: () => openProject(p.folder, true) }, '↗'));
+  }));
   const body = el('div', {},
     el('h4', {}, 'Open'), list,
     el('h4', {}, 'New project'),
@@ -251,7 +268,10 @@ async function projectsDialog() {
     el('p', { class: 'hint' }, `Projects are saved automatically in ${r.root}`));
   const create = async () => {
     const [w, h] = res.value.split('x').map(Number);
-    await api.post('/api/project/new', { name: name.value || 'Untitled', width: w, height: h }).catch(e => toast(e.message, true));
+    try {
+      const s = await api.post('/api/project/new', { name: name.value || 'Untitled', width: w, height: h });
+      openProject(s.key);
+    } catch (e) { toast(e.message, true); }
   };
   const m = modal('Projects', body, [['Close'], ['Create', create, 'primary']]);
 }

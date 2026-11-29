@@ -1,8 +1,11 @@
-"""MCP server (stdio) so agents can edit the open project.
+"""MCP server (stdio) so agents can edit projects.
 
 It talks to the running editor over its local HTTP API, starting the editor in
 the background if it isn't running, so any edits show up live in the browser.
+Each MCP connection (one per agent) has its own current project, so several
+agents can work on different projects at the same time.
 """
+import urllib.parse
 import base64
 import json
 import os
@@ -27,13 +30,17 @@ STYLE_SCHEMA = {
 TOOLS = [
     {"name": "get_timeline",
      "description": "Show the open project: settings, total duration, media library, and every clip on each track "
-                    "(video, text, voice, audio, music) with ids and times in seconds. Call this first.",
+                    "(video, text, voice, audio, music) with ids and times in seconds. Call this first. "
+                    "Until you call open_project or new_project, this is the project most recently opened "
+                    "by the user.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "list_projects", "description": "List saved projects (most recent first).",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "open_project", "description": "Open a saved project by folder name (from list_projects).",
+    {"name": "open_project", "description": "Switch to a saved project by folder name (from list_projects). This changes only "
+                    "which project your tools work on; other agents and the user's editor windows are "
+                    "not affected.",
      "inputSchema": {"type": "object", "properties": {"folder": {"type": "string"}}, "required": ["folder"]}},
-    {"name": "new_project", "description": "Create and open a new, empty project.",
+    {"name": "new_project", "description": "Create a new, empty project and switch to it (for your tools only).",
      "inputSchema": {"type": "object", "properties": {
          "name": {"type": "string"}, "width": {"type": "integer", "default": 1920},
          "height": {"type": "integer", "default": 1080}, "fps": {"type": "integer", "default": 30}},
@@ -114,7 +121,7 @@ TOOLS = [
          "wait_seconds": {"type": "number", "default": 600}}}},
     {"name": "export_status", "description": "Progress of an export started with export_video.",
      "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
-    {"name": "open_editor", "description": "Open the editor UI in the user's browser.",
+    {"name": "open_editor", "description": "Open your current project in a new editor window in the user's browser.",
      "inputSchema": {"type": "object", "properties": {}}},
 ]
 
@@ -124,11 +131,28 @@ class ToolError(Exception):
 
 
 class Client:
+    GLOBAL = ("/api/projects", "/api/voices", "/api/project/")
+
     def __init__(self, port):
         self.base = f"http://127.0.0.1:{port}"
         self.port = port
+        self.project = None   # this connection's project folder
 
-    def _req(self, method, path, body=None, raw=False, timeout=600):
+    def _scoped(self, path):
+        if path.startswith(self.GLOBAL):
+            return path
+        if self.project is None:
+            # Start on the project the user opened last, and stay on it.
+            self.project = self._req("GET", "/api/state", project=False)["key"]
+        return path + ("&" if "?" in path else "?") + "project=" + urllib.parse.quote(self.project)
+
+    def editor_url(self):
+        self._scoped("/api/state")
+        return f"{self.base}/?project={urllib.parse.quote(self.project)}"
+
+    def _req(self, method, path, body=None, raw=False, timeout=600, project=True):
+        if project:
+            path = self._scoped(path)
         data = json.dumps(body).encode() if body is not None else None
         headers = {"X-TM": "1", "Content-Type": "application/json"} if method == "POST" else {}
         req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
@@ -165,7 +189,7 @@ class Client:
         for _ in range(50):
             time.sleep(0.2)
             try:
-                self._req("GET", "/api/projects", timeout=2)
+                self._req("GET", "/api/projects", timeout=2, project=False)
                 return
             except (urllib.error.URLError, ConnectionError):
                 continue
@@ -222,7 +246,7 @@ def summarize(state, base):
     media = [dict(_media_info(m), path=m["path"]) for m in p["media"].values() if not m.get("generated")]
     return {"project": p["name"], "folder": state["folder"], "resolution": f"{p['width']}x{p['height']}",
             "fps": p["fps"], "duration": state["duration"], "media": media, "tracks": tracks,
-            "editor": base + "/"}
+            "editor": base}
 
 
 class Server:
@@ -235,13 +259,19 @@ class Server:
     def call(self, name, a):
         api = self.api
         if name == "get_timeline":
-            return summarize(api.get("/api/state"), api.base)
+            return summarize(api.get("/api/state"), api.editor_url())
         if name == "list_projects":
-            return api.get("/api/projects")
-        if name == "open_project":
-            return summarize(api.post("/api/project/open", {"folder": a["folder"]}), api.base)
-        if name == "new_project":
-            return summarize(api.post("/api/project/new", a), api.base)
+            r = api.get("/api/projects")
+            if api.project:
+                r["current"] = api.project
+            return r
+        if name in ("open_project", "new_project"):
+            if name == "open_project":
+                state = api.post("/api/project/open", {"folder": a["folder"]})
+            else:
+                state = api.post("/api/project/new", a)
+            api.project = state["key"]
+            return summarize(state, api.editor_url())
         if name == "import_media":
             r = api.post("/api/import", {"paths": a["paths"]})
             return {"media": [_media_info(m) for m in r["media"]], "errors": r["errors"]}
@@ -292,9 +322,9 @@ class Server:
             return self._wait_export(a["job_id"], 0)
         if name == "open_editor":
             import webbrowser
-            api.get("/api/projects")
-            webbrowser.open(api.base + "/")
-            return {"opened": api.base + "/"}
+            url = api.editor_url()
+            webbrowser.open(url)
+            return {"opened": url}
         raise ToolError(f"unknown tool {name}")
 
     def _wait_export(self, job_id, wait):

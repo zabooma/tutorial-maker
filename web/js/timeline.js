@@ -1,5 +1,5 @@
 // Timeline: tracks, clips, ruler and playhead, with select / move / trim by mouse.
-import { store, project, track, media, duration, findClip, clipEnd, op, setPlayhead, emit, el, fmtTime, clamp, toast, toFrame } from './store.js';
+import { store, purl, project, track, media, duration, findClip, clipEnd, op, setPlayhead, emit, el, fmtTime, clamp, toast, toFrame } from './store.js';
 import { seekWhilePlaying } from './player.js';
 
 const HEADER_W = 132;
@@ -115,7 +115,7 @@ function thumbStrip(c, m) {
     const img = new Image();
     th = { img, n: m.kind === 'image' ? 1 : (m.thumbCount || 1), ready: false };
     img.onload = () => { th.ready = true; th.tw = img.naturalWidth / th.n; render(); };
-    img.src = '/thumbs/' + m.id;
+    img.src = purl('/thumbs/' + m.id);
     thumbCache.set(m.id, th);
   }
   if (!th.ready) return strip;
@@ -128,7 +128,7 @@ function thumbStrip(c, m) {
     const srcT = m.kind === 'image' ? 0 : c.in + x2t(i * tw);
     const idx = m.kind === 'image' ? 0 : clamp(Math.floor(srcT / m.duration * th.n), 0, th.n - 1);
     strip.append(el('div', { class: 'thumb', style: {
-      width: tw + 'px', backgroundImage: `url(/thumbs/${m.id})`,
+      width: tw + 'px', backgroundImage: `url("${purl('/thumbs/' + m.id)}")`,
       backgroundSize: `${th.img.naturalWidth * scale}px ${h}px`,
       backgroundPosition: `${-idx * tw}px 0` } }));
   }
@@ -142,7 +142,7 @@ function waveform(c, m, h) {
   const pk = peaksCache.get(m.id);
   if (!pk && m.peaks) {
     peaksCache.set(m.id, 'loading');
-    fetch('/peaks/' + m.id).then(r => r.json()).then(j => { peaksCache.set(m.id, j); render(); }).catch(() => peaksCache.delete(m.id));
+    fetch(purl('/peaks/' + m.id)).then(r => r.json()).then(j => { peaksCache.set(m.id, j); render(); }).catch(() => peaksCache.delete(m.id));
   }
   if (pk && pk !== 'loading') {
     const g = cv.getContext('2d');

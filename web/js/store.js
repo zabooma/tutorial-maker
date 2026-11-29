@@ -1,6 +1,7 @@
 // Shared client state, server API and small helpers.
 
 export const store = {
+  key: new URLSearchParams(location.search).get('project'),  // this window's project folder
   state: null,          // last state from the server: {project, rev, duration, canUndo, canRedo, jobs, folder}
   selection: new Set(), // selected clip ids
   playhead: 0,
@@ -28,7 +29,13 @@ export function findClip(id) {
 export const track = (id) => project().tracks.find(t => t.id === id);
 export const media = (id) => project().media[id];
 
+// A server URL for this window's project.
+export function purl(path) {
+  return path + (path.includes('?') ? '&' : '?') + 'project=' + encodeURIComponent(store.key || '');
+}
+
 async function req(method, url, body, raw) {
+  url = purl(url);
   const opts = { method, headers: { 'X-TM': '1' } };
   if (raw) { opts.body = raw; opts.headers['Content-Type'] = 'application/octet-stream'; }
   else if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }

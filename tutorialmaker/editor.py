@@ -27,27 +27,101 @@ def slug(name):
     return s or "untitled"
 
 
-class Editor:
+class Hub:
+    """All open projects. Each browser window and each agent works on one project,
+    named by its folder; several projects can be open at the same time."""
+
     def __init__(self, root=None):
         self.root = root or default_root()
         os.makedirs(self.root, exist_ok=True)
         self.lock = threading.RLock()
-        self.project = None
+        self.sessions = {}             # folder name -> Editor
+        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="media")
+        self.tts_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
+        self.render_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="render")
+
+    def list_projects(self):
+        out = []
+        for d in sorted(os.listdir(self.root)):
+            pj = os.path.join(self.root, d, "project.json")
+            if os.path.isfile(pj):
+                out.append({"folder": d, "modified": os.path.getmtime(pj)})
+        out.sort(key=lambda x: -x["modified"])
+        return out
+
+    def last_folder(self):
+        """The most recently opened project (used when no project is named)."""
+        last = os.path.join(self.root, ".last")
+        name = open(last).read().strip() if os.path.isfile(last) else None
+        if name and os.path.isfile(os.path.join(self.root, name, "project.json")):
+            return name
+        projects = self.list_projects()
+        if projects:
+            return projects[0]["folder"]
+        return self.new_project("Untitled").key
+
+    def _remember(self, folder):
+        with open(os.path.join(self.root, ".last"), "w") as f:
+            f.write(folder)
+
+    def get(self, folder=None):
+        """The session for a project folder, loading it if needed."""
+        folder = folder or self.last_folder()
+        with self.lock:
+            ed = self.sessions.get(folder)
+            if ed:
+                return ed
+            if os.path.basename(folder) != folder or folder.startswith("."):
+                raise OpError(f"no project {folder!r}")
+            pj = os.path.join(self.root, folder, "project.json")
+            if not os.path.isfile(pj):
+                raise OpError(f"no project {folder!r}; call list_projects for the names")
+            ed = Editor(self, Project.load(pj))
+            self.sessions[folder] = ed
+            ed.start()
+            return ed
+
+    def open_project(self, folder):
+        ed = self.get(folder)
+        self._remember(ed.key)
+        return ed
+
+    def new_project(self, name, width=1920, height=1080, fps=30):
+        with self.lock:
+            base = slug(name)
+            folder, n = base, 2
+            while os.path.exists(os.path.join(self.root, folder)):
+                folder, n = f"{base}-{n}", n + 1
+            p = Project.create(os.path.join(self.root, folder), name, width=width, height=height, fps=fps)
+            ed = Editor(self, p)
+            self.sessions[folder] = ed
+            self._remember(folder)
+            return ed
+
+
+class Editor:
+    """One open project: its edits, background jobs and change events."""
+
+    def __init__(self, hub, project):
+        self.hub = hub
+        self.root = hub.root
+        self.project = project
+        self.key = os.path.basename(project.dir)
+        self.lock = threading.RLock()
         self.subscribers = set()
         self.sub_lock = threading.Lock()
         self.jobs = {}
         self.job_seq = 0
-        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="media")
-        self.tts_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
-        self.render_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="render")
+        self.pool, self.tts_pool, self.render_pool = hub.pool, hub.tts_pool, hub.render_pool
         self.tts_running = {}          # clip id -> (text, voice, speed) being synthesized
         self.render_procs = []
-        last = os.path.join(self.root, ".last")
-        name = open(last).read().strip() if os.path.isfile(last) else None
-        if name and os.path.isfile(os.path.join(self.root, name, "project.json")):
-            self.open_project(name)
-        else:
-            self.new_project("Untitled")
+
+    def start(self):
+        """Catch up on preview files and speech for a project just loaded from disk."""
+        with self.lock:
+            for m in self.project.data["media"].values():
+                self._schedule_media(m)
+            self._ensure_voices()
 
     # ---------- events ----------
 
@@ -72,52 +146,13 @@ class Editor:
 
     def state(self):
         p = self.project
-        return {"project": p.data, "rev": p.rev, "folder": p.dir, "projectsRoot": self.root,
+        return {"project": p.data, "key": self.key, "rev": p.rev, "folder": p.dir, "projectsRoot": self.root,
                 "duration": p.duration(), "canUndo": bool(p.undo_stack), "canRedo": bool(p.redo_stack),
                 "jobs": list(self.jobs.values())}
 
     def _changed(self):
         self.project.changed()
         self.broadcast({"type": "state", **self.state()})
-
-    # ---------- projects ----------
-
-    def list_projects(self):
-        out = []
-        for d in sorted(os.listdir(self.root)):
-            pj = os.path.join(self.root, d, "project.json")
-            if os.path.isfile(pj):
-                out.append({"folder": d, "modified": os.path.getmtime(pj)})
-        out.sort(key=lambda x: -x["modified"])
-        return out
-
-    def _remember(self):
-        with open(os.path.join(self.root, ".last"), "w") as f:
-            f.write(os.path.basename(self.project.dir))
-
-    def new_project(self, name, width=1920, height=1080, fps=30):
-        with self.lock:
-            base = slug(name)
-            folder, n = base, 2
-            while os.path.exists(os.path.join(self.root, folder)):
-                folder, n = f"{base}-{n}", n + 1
-            self.project = Project.create(os.path.join(self.root, folder), name, width=width, height=height, fps=fps)
-            self._remember()
-            self.broadcast({"type": "state", **self.state()})
-            return self.state()
-
-    def open_project(self, folder):
-        with self.lock:
-            pj = os.path.join(self.root, folder, "project.json")
-            if not os.path.isfile(pj):
-                raise OpError(f"no project {folder!r}")
-            self.project = Project.load(pj)
-            self._remember()
-            for m in self.project.data["media"].values():
-                self._schedule_media(m)
-            self._ensure_voices()
-            self.broadcast({"type": "state", **self.state()})
-            return self.state()
 
     # ---------- jobs ----------
 

@@ -19,7 +19,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import textimg, tts
-from .editor import Editor
+from .editor import Hub
 from .media import MediaError
 from .model import OpError
 from .render import RenderError
@@ -56,7 +56,7 @@ def reveal(path):
 
 
 class Handler(BaseHTTPRequestHandler):
-    editor: Editor = None
+    hub: Hub = None
     port = DEFAULT_PORT
     protocol_version = "HTTP/1.1"
 
@@ -150,9 +150,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "bad host"})
         url = urllib.parse.urlparse(self.path)
         path, q = url.path, urllib.parse.parse_qs(url.query)
-        ed = self.editor
+        hub = self.hub
         try:
             if path == "/" or path == "/index.html":
+                if not q.get("project"):
+                    # Each window works on the project named in its URL.
+                    key = urllib.parse.quote(hub.last_folder())
+                    return self._send(302, b"", "text/plain", {"Location": f"/?project={key}"})
                 return self._file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
             if path == "/sw.js":   # served from the root so it controls the whole app
                 return self._file(os.path.join(WEB, "sw.js"), "text/javascript; charset=utf-8")
@@ -165,15 +169,19 @@ class Handler(BaseHTTPRequestHandler):
                 if not full.startswith(WEB + os.sep):
                     return self._send(404, {"error": "not found"})
                 return self._file(full)
+            if path == "/api/projects":
+                return self._send(200, {"root": hub.root, "projects": hub.list_projects(),
+                                        "open": sorted(hub.sessions)})
+            if path == "/api/voices":
+                return self._send(200, {"voices": tts.voices(), "default": tts.DEFAULT_VOICE})
+            # Everything below belongs to one project, named by ?project=<folder>
+            # (the most recently opened project when it is left out).
+            ed = hub.get((q.get("project") or [None])[0])
             if path == "/api/state":
                 with ed.lock:
                     return self._send(200, ed.state())
             if path == "/api/events":
-                return self._events()
-            if path == "/api/projects":
-                return self._send(200, {"root": ed.root, "projects": ed.list_projects()})
-            if path == "/api/voices":
-                return self._send(200, {"voices": tts.voices(), "default": tts.DEFAULT_VOICE})
+                return self._events(ed)
             if path == "/api/frame":
                 return self._send(200, ed.still(float(q["t"][0])), "image/jpeg")
             if path.startswith("/media/"):
@@ -194,8 +202,8 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             return self._send(500, {"error": str(e)})
 
-    def _events(self):
-        q = self.editor.subscribe()
+    def _events(self, ed):
+        q = ed.subscribe()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -203,8 +211,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         try:
-            with self.editor.lock:
-                first = json.dumps({"type": "state", **self.editor.state()})
+            with ed.lock:
+                first = json.dumps({"type": "state", **ed.state()})
             self.wfile.write(f"data: {first}\n\n".encode())
             self.wfile.flush()
             while True:
@@ -217,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
-            self.editor.unsubscribe(q)
+            ed.unsubscribe(q)
 
     # ---------- POST ----------
 
@@ -226,11 +234,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "forbidden"})
         url = urllib.parse.urlparse(self.path)
         path, q = url.path, urllib.parse.parse_qs(url.query)
-        ed = self.editor
+        hub = self.hub
         try:
             if path == "/api/upload":
-                return self._upload(q)
+                return self._upload(hub.get((q.get("project") or [None])[0]), q)
             body = self._json_body()
+            if path == "/api/project/new":
+                ed = hub.new_project(body.get("name") or "Untitled", body.get("width", 1920),
+                                     body.get("height", 1080), body.get("fps", 30))
+                with ed.lock:
+                    return self._send(200, ed.state())
+            if path == "/api/project/open":
+                ed = hub.open_project(body["folder"])
+                with ed.lock:
+                    return self._send(200, ed.state())
+            if path == "/api/reveal":
+                p = body["path"]
+                if not os.path.exists(p):
+                    raise OpError("file not found")
+                reveal(p)
+                return self._send(200, {"ok": True})
+            ed = hub.get((q.get("project") or [None])[0])
             if path == "/api/op":
                 result = ed.op(body["op"], body.get("args"))
                 if body.get("wait") and body["op"] in ("add_voiceover", "update_clip", "regenerate"):
@@ -248,23 +272,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/pick":
                 paths = pick_files()
                 return self._send(200, ed.import_paths(paths) if paths else {"media": [], "errors": []})
-            if path == "/api/project/new":
-                return self._send(200, ed.new_project(body.get("name") or "Untitled",
-                                                      body.get("width", 1920), body.get("height", 1080),
-                                                      body.get("fps", 30)))
-            if path == "/api/project/open":
-                return self._send(200, ed.open_project(body["folder"]))
             if path == "/api/render":
                 return self._send(200, ed.start_render(body.get("output"), float(body.get("from", 0)),
                                                        body.get("to")))
             if path == "/api/render/cancel":
                 return self._send(200, {"ok": ed.cancel_render()})
-            if path == "/api/reveal":
-                p = body["path"]
-                if not os.path.exists(p):
-                    raise OpError("file not found")
-                reveal(p)
-                return self._send(200, {"ok": True})
             return self._send(404, {"error": "not found"})
         except USER_ERRORS as e:
             return self._send(400, {"error": _msg(e)})
@@ -272,11 +284,11 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             return self._send(500, {"error": str(e)})
 
-    def _upload(self, q):
+    def _upload(self, ed, q):
         """Save a dropped file into the project's uploads folder and import it."""
         name = os.path.basename(q.get("name", ["upload"])[0]) or "upload"
         n = int(self.headers.get("Content-Length") or 0)
-        d = self.editor.project.subdir("uploads")
+        d = ed.project.subdir("uploads")
         base, ext = os.path.splitext(name)
         dest, i = os.path.join(d, name), 2
         while os.path.exists(dest):
@@ -290,7 +302,7 @@ class Handler(BaseHTTPRequestHandler):
                 f.write(chunk)
                 left -= len(chunk)
         os.replace(dest + ".part", dest)
-        return self._send(200, self.editor.import_paths([dest]))
+        return self._send(200, ed.import_paths([dest]))
 
 
 def _msg(e):
@@ -300,12 +312,12 @@ def _msg(e):
 
 
 def serve(port=DEFAULT_PORT, open_browser=False, root=None):
-    Handler.editor = Editor(root)
+    Handler.hub = Hub(root)
     Handler.port = port
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     httpd.daemon_threads = True
     url = f"http://127.0.0.1:{port}/"
-    print(f"Tutorial Maker running at {url}  (projects in {Handler.editor.root})", flush=True)
+    print(f"Tutorial Maker running at {url}  (projects in {Handler.hub.root})", flush=True)
     if open_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:

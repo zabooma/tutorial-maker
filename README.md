@@ -22,6 +22,11 @@ The editor runs at http://127.0.0.1:8765/. Projects are saved automatically
 under `~/Movies/TutorialMaker` (or `~/Videos/TutorialMaker`), one folder per
 project.
 
+Several projects can be open at once. Each window shows the project named in
+its address (`/?project=<folder>`). In the Projects menu, click a project to
+open it in the current window, or ↗ to open it in a new one. A window showing
+the same project as another window, or as an agent, sees their edits live.
+
 To get it as its own app window with a Dock icon, use the install icon at the
 right of Chrome's or Edge's address bar (or the browser menu, under Cast, save
 and share > Install page as app). The installed app still needs the editor
@@ -88,7 +93,10 @@ read (`get_timeline`, `list_projects`, `list_voices`, `get_frame`,
 `export_status`) are marked read-only, so clients can run them without asking.
 
 The MCP server talks to the running editor and starts it if needed, so an
-agent's edits show up live in the browser and can be undone there. Tools:
+agent's edits show up live in the browser and can be undone there. Each agent
+has its own current project: it starts on the project you opened last, and
+`open_project` / `new_project` switch only that agent, so several agents can
+work on different projects at once. Tools:
 `get_timeline`, `list_projects`, `open_project`, `new_project`,
 `import_media`, `add_clip`, `add_text`, `add_voiceover` (waits and returns the
 real duration), `update_clip`, `split_clip`, `delete_clips`, `close_gap`,
@@ -100,8 +108,9 @@ real duration), `update_clip`, `split_clip`, `delete_clips`, `close_gap`,
 
 - `tutorialmaker/model.py`: the project JSON, editing operations and undo
   history.
-- `tutorialmaker/editor.py`: the open project, background jobs (preview
-  copies, waveforms, thumbnails, speech, export) and change events.
+- `tutorialmaker/editor.py`: the open projects (one session each), background
+  jobs (preview copies, waveforms, thumbnails, speech, export) and change
+  events.
 - `tutorialmaker/server.py`: local HTTP API and media streaming. It listens on
   127.0.0.1 only and requires an `X-TM` header on writes.
 - `tutorialmaker/render.py`: builds one ffmpeg filter graph for the export.

@@ -150,9 +150,11 @@ kbd { background: #2a2f3a; border: 1px solid var(--line); border-radius: 4px; pa
 .modal textarea { margin-bottom: 10px; }
 .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .project-list { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; }
-.project-row { display: flex; justify-content: space-between; text-align: left; }
+.project-row { display: flex; gap: 4px; border: 1px solid transparent; border-radius: 6px; }
 .project-row.current { border-color: var(--accent); }
-.project-row small { color: var(--dim); }
+.project-row .project-open { flex: 1; display: flex; justify-content: space-between; gap: 12px; text-align: left; min-width: 0; }
+.project-row .project-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-row small { color: var(--dim); white-space: nowrap; }
 .progress { height: 8px; background: #14161b; border-radius: 4px; overflow: hidden; margin: 10px 0 6px; }
 .progress div { height: 100%; background: var(--accent); transition: width .2s; }
 .row-between { display: flex; justify-content: space-between; align-items: center; }

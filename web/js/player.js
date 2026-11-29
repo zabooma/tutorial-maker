@@ -1,6 +1,6 @@
 // Preview: composites the video track and text overlays on a canvas and mixes
 // every audio source through Web Audio, following the timeline clock.
-import { store, project, track, media, duration, fadeAt, duckAt, clipEnd, setPlayhead, emit, findClip, op } from './store.js';
+import { store, purl, project, track, media, duration, fadeAt, duckAt, clipEnd, setPlayhead, emit, findClip, op } from './store.js';
 
 const canvas = document.getElementById('preview');
 const ctx2d = canvas.getContext('2d');
@@ -31,7 +31,7 @@ function sourceFor(trackId, mediaId) {
   e.preload = 'auto';
   e.playsInline = true;
   e.crossOrigin = 'anonymous';
-  e.src = '/media/' + mediaId + '?p=' + (m.proxy ? 1 : 0);
+  e.src = purl('/media/' + mediaId + '?v=' + (m.proxy ? 1 : 0));
   s = { el: e, gain: null, proxy: !!m.proxy, mediaId };
   sources.set(key, s);
   connect(s);
@@ -56,7 +56,7 @@ function ensureAudio() {
 
 function imageFor(mediaId) {
   let img = images.get(mediaId);
-  if (!img) { img = new Image(); img.src = '/media/' + mediaId; images.set(mediaId, img); }
+  if (!img) { img = new Image(); img.src = purl('/media/' + mediaId); images.set(mediaId, img); }
   return img;
 }
 
@@ -80,7 +80,7 @@ function textImageFor(c) {
   const img = new Image();
   const entry = { key, img, ready: false, prev: t?.ready ? t : t?.prev };
   img.onload = () => { entry.ready = true; entry.prev = null; };
-  img.src = `/textimg/${c.id}?k=${encodeURIComponent(key).length}-${Date.now()}`;
+  img.src = purl(`/textimg/${c.id}?k=${encodeURIComponent(key).length}-${Date.now()}`);
   textImgs.set(c.id, entry);
   return entry.prev || null;
 }
@@ -93,7 +93,7 @@ export function refreshSources() {
     if (m.proxy && !s.proxy) {
       const t = s.el.currentTime;
       s.proxy = true;
-      s.el.src = '/media/' + s.mediaId + '?p=1';
+      s.el.src = purl('/media/' + s.mediaId + '?v=1');
       s.el.currentTime = t;
     }
   }
