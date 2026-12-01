@@ -94,7 +94,10 @@ function renderMedia() {
     list.append(el('div', { class: 'empty' }, 'Import screen recordings, music or audio with the Import button, or drop files here.'));
     return;
   }
+  const uses = new Map();
+  for (const t of project().tracks) for (const c of t.clips) if (c.mediaId) uses.set(c.mediaId, (uses.get(c.mediaId) || 0) + 1);
   for (const m of items) {
+    const n = uses.get(m.id) || 0;
     const icon = m.kind === 'video' ? '🎬' : m.kind === 'image' ? '🖼' : '🎵';
     const busy = (m.kind === 'video' && !m.proxy) ? el('span', { class: 'badge', title: 'Making a preview copy for smooth scrubbing' }, 'preparing') : null;
     const thumb = m.thumbs ? el('div', { class: 'mthumb', style: { backgroundImage: `url("${purl('/thumbs/' + m.id)}")`,
@@ -107,9 +110,17 @@ function renderMedia() {
         el('div', { class: 'mname' }, m.name),
         el('div', { class: 'mmeta' }, m.kind === 'image' ? 'image' : fmtTime(m.duration, false), m.width ? ` · ${m.width}×${m.height}` : '', busy)),
       el('button', { class: 'icon small add', title: m.kind === 'audio' ? 'Add to the music track' : 'Add to the end of the video track',
-        onclick: () => addMediaAtEnd(m) }, '+'));
+        onclick: () => addMediaAtEnd(m) }, '+'),
+      el('button', { class: 'icon small remove', disabled: n > 0,
+        title: n ? `Used by ${n === 1 ? '1 clip; delete it' : `${n} clips; delete them`} first to remove this file` : 'Remove from the project (the file stays on disk)',
+        onclick: () => removeMedia(m) }, '×'));
     list.append(item);
   }
+}
+
+async function removeMedia(m) {
+  if (!confirm(`Remove ${m.name} from this project?\n\nThe file stays on disk. This can't be undone, but you can import it again.`)) return;
+  await op('remove_media', { mediaIds: [m.id] });
 }
 
 async function addMediaAtEnd(m) {

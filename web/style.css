@@ -62,8 +62,8 @@ kbd { background: #2a2f3a; border: 1px solid var(--line); border-radius: 4px; pa
 .media-list { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 4px; }
 .media-item { display: flex; gap: 8px; align-items: center; padding: 5px; border-radius: 6px; cursor: grab; }
 .media-item:hover { background: var(--panel2); }
-.media-item .add { visibility: hidden; }
-.media-item:hover .add { visibility: visible; }
+.media-item .add, .media-item .remove { visibility: hidden; }
+.media-item:hover .add, .media-item:hover .remove { visibility: visible; }
 .mthumb { width: 64px; height: 36px; border-radius: 4px; background: #000 center/cover no-repeat; flex: none; }
 .mthumb.icon { display: grid; place-items: center; font-size: 18px; background: var(--panel2); }
 .minfo { min-width: 0; flex: 1; }
