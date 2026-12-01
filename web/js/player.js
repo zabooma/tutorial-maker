@@ -10,18 +10,34 @@ const images = new Map();      // mediaId -> HTMLImageElement
 const textImgs = new Map();    // clipId -> {key, img, w, h}
 let wallStart = 0, tStart = 0;
 let textDrag = null;
+const held = document.createElement('canvas');   // last video frame drawn
+const heldCtx = held.getContext('2d');
+let heldValid = false;
 
 const AUDIO_TRACKS = ['video', 'voice', 'audio', 'music'];
 
-function activeClip(t, time) {
-  // Topmost (latest starting) clip under the time, like the export.
+function activeClip(t, time, fps) {
+  // Use whole-frame video boundaries like the export, while audio stays
+  // continuous. The margin accounts for frame times stored to four decimals.
+  const pos = fps ? Math.floor((time + 0.00005) * fps) : time;
   let found = null;
-  for (const c of t.clips) if (c.start <= time && time < clipEnd(c)) found = c;
+  for (const c of t.clips) {
+    const start = fps ? Math.round(c.start * fps) : c.start;
+    const end = fps ? Math.round(clipEnd(c) * fps) : clipEnd(c);
+    if (start <= pos && pos < end) found = c;
+  }
   return found;
 }
 
-function sourceFor(trackId, mediaId) {
-  const key = trackId + ':' + mediaId;
+// Video-track clips each get their own element, so a cut back into the same
+// file (or to a new one) is already seeked and decoded when playback gets
+// there; one element per file had to seek at the cut and showed black.
+// Audio-only tracks keep one element per file.
+function sourceKey(trackId, c) {
+  return trackId === 'video' ? 'video:' + c.id : trackId + ':' + c.mediaId;
+}
+
+function sourceFor(trackId, mediaId, key = trackId + ':' + mediaId) {
   let s = sources.get(key);
   if (s) return s;
   const m = media(mediaId);
@@ -126,29 +142,42 @@ export function seekWhilePlaying() {
 function sync(t) {
   const p = project();
   const want = new Map();   // key -> {clip, track}
+  const keep = new Set();   // video element keys to keep alive (active + next)
   for (const tid of AUDIO_TRACKS) {
     const tr = track(tid);
-    const c = activeClip(tr, t);
+    const c = activeClip(tr, t, tid === 'video' ? p.fps : undefined);
     if (c && c.mediaId && media(c.mediaId) && media(c.mediaId).kind !== 'image') {
-      want.set(tid + ':' + c.mediaId, { c, tr });
+      want.set(sourceKey(tid, c), { c, tr });
     }
-    // Pre-load the next clip so cuts are clean.
-    if (store.playing) {
-      const next = tr.clips.find(n => n.start > t && n.start - t < 1.0 && n.mediaId && media(n.mediaId)?.kind !== 'image');
-      if (next) {
-        const s = sourceFor(tid, next.mediaId);
-        if (s && !want.has(tid + ':' + next.mediaId) && s.el.paused && Math.abs(s.el.currentTime - next.in) > 0.05) {
-          s.el.currentTime = next.in;
-        }
+    // Pre-load the next clip so cuts are clean: its element is created and
+    // parked on its first frame before the cut. Video clips look further ahead
+    // because seeking a proxy and decoding the first frame takes a moment.
+    const ahead = tid === 'video' ? 2.0 : 1.0;
+    const next = tr.clips
+      .filter(n => n.start > t && n.start - t < ahead && n.mediaId && media(n.mediaId)?.kind !== 'image')
+      .sort((a, b) => a.start - b.start)[0];
+    if (next && (store.playing || tid === 'video')) {
+      const key = sourceKey(tid, next);
+      const s = sourceFor(tid, next.mediaId, key);
+      if (tid === 'video') keep.add(key);
+      if (s && !want.has(key) && s.el.paused && Math.abs(s.el.currentTime - next.in) > 0.05 && !s.el.seeking) {
+        s.el.currentTime = next.in;
       }
     }
   }
-  for (const [key, w] of want) sourceFor(w.tr.id, w.c.mediaId);
+  for (const [key, w] of want) { sourceFor(w.tr.id, w.c.mediaId, key); if (w.tr.id === 'video') keep.add(key); }
   for (const [key, s] of sources) {
     const w = want.get(key);
     if (!w) {
       if (!s.el.paused) s.el.pause();
       if (s.gain) s.gain.gain.value = 0;
+      // Drop video elements of clips that are neither playing nor next, so a
+      // long timeline does not keep dozens of decoders alive.
+      if (key.startsWith('video:') && !keep.has(key)) {
+        s.el.removeAttribute('src');
+        s.el.load();
+        sources.delete(key);
+      }
       continue;
     }
     const { c, tr } = w;
@@ -192,21 +221,42 @@ function draw(t) {
     canvas.width = p.width; canvas.height = p.height;
   }
   const W = p.width, H = p.height;
+  const vt = track('video');
+  const vc = activeClip(vt, t, p.fps);
+  // Start loading incoming stills before playback reaches the cut.
+  for (const c of vt.clips) {
+    if (c.start > t && c.start - t <= 1 && media(c.mediaId)?.kind === 'image') {
+      imageFor(c.mediaId);
+    }
+  }
+  const still = vc && media(vc.mediaId)?.kind === 'image' ? imageFor(vc.mediaId) : null;
+  // A pending still must not clear the previous preview frame. An empty
+  // timeline region or a failed image load still draws the black background.
+  if (still && !still.complete) return;
   ctx2d.globalAlpha = 1;
   ctx2d.fillStyle = '#000';
   ctx2d.fillRect(0, 0, W, H);
 
-  const vt = track('video');
-  const vc = activeClip(vt, t);
   if (vc && media(vc.mediaId)) {
-    const m = media(vc.mediaId);
     let src = null, sw = 0, sh = 0;
-    if (m.kind === 'image') {
-      const img = imageFor(vc.mediaId);
-      if (img.complete && img.naturalWidth) { src = img; sw = img.naturalWidth; sh = img.naturalHeight; }
+    if (still) {
+      if (still.naturalWidth) { src = still; sw = still.naturalWidth; sh = still.naturalHeight; }
     } else {
-      const s = sourceFor('video', vc.mediaId);
-      if (s && s.el.readyState >= 2) { src = s.el; sw = s.el.videoWidth; sh = s.el.videoHeight; }
+      const s = sourceFor('video', vc.mediaId, sourceKey('video', vc));
+      if (s && s.el.readyState >= 2 && s.el.videoWidth) {
+        src = s.el; sw = s.el.videoWidth; sh = s.el.videoHeight;
+        // Remember the last frame shown, at canvas size.
+        if (held.width !== W || held.height !== H) { held.width = W; held.height = H; }
+        heldCtx.fillStyle = '#000';
+        heldCtx.fillRect(0, 0, W, H);
+        heldCtx.drawImage(src, ...fit(sw, sh, W, H));
+        heldValid = true;
+      } else if (heldValid && held.width === W && held.height === H) {
+        // The clip's element is still seeking or decoding (a cut playback
+        // reached before its first frame was ready): hold the previous frame
+        // for those few milliseconds instead of flashing black.
+        src = held; sw = W; sh = H;
+      }
     }
     if (src && sw) {
       ctx2d.drawImage(src, ...fit(sw, sh, W, H));
