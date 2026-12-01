@@ -337,10 +337,37 @@ class Editor:
             return result
 
     def _op_undo(self, p, a):
-        return {"undone": p.undo()}
+        done = p.undo()
+        self._reschedule_restored(p)
+        return {"undone": done}
 
     def _op_redo(self, p, a):
-        return {"redone": p.redo()}
+        done = p.redo()
+        self._reschedule_restored(p)
+        return {"redone": done}
+
+    def _reschedule_restored(self, p):
+        # Media brought back by an undo gets its preview files made again.
+        while p.restored_media:
+            self._schedule_media(p.restored_media.pop())
+
+    def _op_remove_media(self, p, a):
+        """Remove media from the library: the ids given, or every unused
+        imported file with unused=true. The files on disk are not deleted; the
+        project's own preview copies of them are."""
+        ids = p.unused_media() if a.get("unused") else list(a.get("mediaIds") or [])
+        if a.get("unused") and not ids:
+            return {"removed": []}
+        removed = p.remove_media(ids)
+        cache = p.subdir("cache")
+        for m in removed:
+            for path in mediamod.cache_paths(cache, m["id"]).values():
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            m["proxy"] = m["peaks"] = m["thumbs"] = False
+        return {"removed": [{"id": m["id"], "name": m["name"], "path": m["path"]} for m in removed]}
 
     def _op_add_clip(self, p, a):
         p.checkpoint()

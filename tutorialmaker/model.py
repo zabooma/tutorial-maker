@@ -96,6 +96,10 @@ class Project:
         self.redo_stack = []
         self.rev = 0
         self._last_coalesce = (None, 0.0)
+        # Media removed from the library this session, so an undo that brings
+        # back a clip using it can bring the media back too.
+        self.trash = {}
+        self.restored_media = []
 
     # ---------- persistence ----------
 
@@ -151,6 +155,11 @@ class Project:
         media = self.data["media"]
         self.data = copy.deepcopy(snap)
         self.data["media"] = media
+        # A restored clip may use media removed since that snapshot.
+        for mid in self.media_in_use():
+            if mid not in media and mid in self.trash:
+                media[mid] = self.trash.pop(mid)
+                self.restored_media.append(media[mid])
 
     def undo(self):
         if not self.undo_stack:
@@ -225,7 +234,42 @@ class Project:
     # ---------- operations ----------
 
     def add_media(self, entry):
+        self.trash.pop(entry["id"], None)
         self.data["media"][entry["id"]] = entry
+
+    def media_in_use(self):
+        """Media ids that some clip on the timeline uses."""
+        return {c["mediaId"] for t in self.data["tracks"] for c in t["clips"] if c.get("mediaId")}
+
+    def unused_media(self):
+        """Imported media no clip uses (generated speech is not listed)."""
+        used = self.media_in_use()
+        return [mid for mid, m in self.data["media"].items() if mid not in used and not m.get("generated")]
+
+    def remove_media(self, media_ids):
+        """Take media out of the library. Media a clip still uses is refused,
+        and nothing is removed when any id is refused. The files on disk stay."""
+        ids = list(dict.fromkeys(media_ids))
+        if not ids:
+            raise OpError("no media to remove")
+        unknown = [i for i in ids if i not in self.data["media"]]
+        if unknown:
+            raise OpError(f"no media {', '.join(map(repr, unknown))}; nothing was removed")
+        counts = {}
+        for t in self.data["tracks"]:
+            for c in t["clips"]:
+                if c.get("mediaId") in ids:
+                    counts[c["mediaId"]] = counts.get(c["mediaId"], 0) + 1
+        if counts:
+            used = ", ".join(f"{self.data['media'][i]['name']} ({n} clip{'s' if n != 1 else ''})"
+                             for i, n in counts.items())
+            raise OpError(f"still used on the timeline: {used}; delete those clips first. Nothing was removed")
+        removed = []
+        for i in ids:
+            m = self.data["media"].pop(i)
+            self.trash[i] = m
+            removed.append(m)
+        return removed
 
     def add_media_clip(self, media_id, track=None, start=None, in_=0.0, duration=None, volume=1.0):
         m = self.media(media_id)

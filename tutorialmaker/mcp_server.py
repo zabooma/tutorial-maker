@@ -51,6 +51,13 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"paths": {"type": "array", "items": {"type": "string"},
                                                                  "description": "Absolute file paths"}},
                      "required": ["paths"]}},
+    {"name": "remove_media",
+     "description": "Remove files from the project's media library: the given media_ids, or every imported file "
+                    "no clip uses with unused=true. Media still used by a clip is refused (delete the clips first). "
+                    "The files on disk are not deleted. This is not an undo step.",
+     "inputSchema": {"type": "object", "properties": {
+         "media_ids": {"type": "array", "items": {"type": "string"}},
+         "unused": {"type": "boolean", "description": "Remove every imported file no clip uses"}}}},
     {"name": "add_clip",
      "description": "Place a media file on a track. Video/image files go on 'video'; audio goes on 'audio' or "
                     "'music' (a video file there contributes only its sound). Omit start to append at the end of "
@@ -275,6 +282,10 @@ class Server:
         if name == "import_media":
             r = api.post("/api/import", {"paths": a["paths"]})
             return {"media": [_media_info(m) for m in r["media"]], "errors": r["errors"]}
+        if name == "remove_media":
+            if not a.get("unused") and not a.get("media_ids"):
+                raise ToolError("give media_ids, or unused=true")
+            return self.op("remove_media", {"mediaIds": a.get("media_ids") or [], "unused": bool(a.get("unused"))})
         if name == "add_clip":
             args = {"mediaId": a["media_id"]}
             for k in ("track", "start", "in", "duration", "volume"):

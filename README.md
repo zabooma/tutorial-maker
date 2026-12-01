@@ -98,7 +98,7 @@ has its own current project: it starts on the project you opened last, and
 `open_project` / `new_project` switch only that agent, so several agents can
 work on different projects at once. Tools:
 `get_timeline`, `list_projects`, `open_project`, `new_project`,
-`import_media`, `add_clip`, `add_text`, `add_voiceover` (waits and returns the
+`import_media`, `remove_media`, `add_clip`, `add_text`, `add_voiceover` (waits and returns the
 real duration), `update_clip`, `split_clip`, `delete_clips`, `close_gap`,
 `set_track`, `update_settings`, `undo`, `redo`, `list_voices`, `get_frame`
 (returns the composited frame as an image), `export_video`, `export_status`,
