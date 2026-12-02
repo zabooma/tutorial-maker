@@ -7,7 +7,8 @@ do the same edits through MCP.
 
 ## Setup
 
-Needs `python3`, `ffmpeg`/`ffprobe`, and the `voiceover` command (Kokoro TTS;
+Needs `python3`, `ffmpeg`/`ffprobe`, Playwright's Chromium (for app capture;
+`setup.sh` installs it), and the `voiceover` command (Kokoro TTS;
 found on `PATH`, in `~/.local/bin`, or via `TM_VOICEOVER`).
 
 ```bash
@@ -102,7 +103,102 @@ work on different projects at once. Tools:
 real duration), `update_clip`, `split_clip`, `delete_clips`, `close_gap`,
 `set_track`, `update_settings`, `undo`, `redo`, `list_voices`, `get_frame`
 (returns the composited frame as an image), `export_video`, `export_status`,
-`open_editor`.
+`open_editor`, and the app capture tools below.
+
+## Recording app clips
+
+The capture tools record a web app (for example a dev server on localhost) in
+headless Chromium and import each clip, with its named marks, into the
+project. Defaults suit a tutorial series: a 1600×900 page at device scale 1.2
+gives 1920×1080 frames at 30 fps, light color scheme, with a drawn cursor and a
+ring on each click.
+
+Clip time is virtual. Only cursor moves, clicks, typing and `wait` steps take
+time in the clip, and they play at real speed even when the page renders
+slowly. Waiting for the app (`wait_for`, `settle`, loading, long computations)
+and the time between tool calls are cut, so there is no dead air.
+
+- `capture_start` opens the URL (options: `width`, `height`, `dpr`,
+  `color_scheme`, `local_storage` to seed settings before the app loads,
+  `ready` to wait for a JS condition). Clips go to the project's `captures`
+  folder unless `out_dir` is given.
+- `capture_inspect` lists the page's roles and accessible names;
+  `capture_screenshot` shows the page.
+- `capture_start_clip` starts recording; `capture_steps` runs steps; and
+  `capture_stop_clip` encodes the MP4, writes `<clip>.marks.json` beside it,
+  imports it, and can put it on the timeline.
+- `place_at_mark` moves a clip (usually a voiceover) to a mark of a recorded
+  clip on the timeline. `get_timeline` shows each recording's marks.
+
+Steps are objects like these. Targets use accessible roles and names, or
+`text`, `label`, `placeholder`, `title`, `testid`, `selector`, or `x`/`y`, with
+optional `exact`, `has_text`, `within` and `nth`. Times are milliseconds: `ms`
+is cursor travel time, and `after`/`hold` is the hold afterwards.
+
+```json
+[{"do": "click", "target": {"role": "button", "name": "Add", "exact": true}, "ms": 800, "after": 900},
+ {"do": "mark", "name": "menu"},
+ {"do": "hover", "target": {"text": "3D surface rough"}, "hold": 1200},
+ {"do": "type", "target": {"label": "Stepdown"}, "text": "0.5", "tab": true},
+ {"do": "wait_for", "js": "() => document.title.includes('ready')", "timeout": 600000},
+ {"do": "drag", "from": {"x": 900, "y": 420}, "to": {"x": 950, "y": 490}, "ms": 2500},
+ {"do": "scroll", "target": {"x": 950, "y": 560}, "dy": -100, "ticks": 3},
+ {"do": "key", "key": "Escape"},
+ {"do": "wait", "ms": 2000}]
+```
+
+Other steps: `double_click`, `move`, `jump` (moves the cursor without
+animating, before a clip starts), `settle` (real wait, cut from the clip),
+`set_files` (file inputs), `eval` (runs JS and returns its value).
+
+### Capture scripts
+
+For a tutorial you'll re-record, keep the steps in a Python script with the
+tutorial, so a re-record is one command:
+
+```python
+# tutorials/my-tutorial/capture/shoot.py
+URL = "http://127.0.0.1:1431/"
+OPTIONS = {"local_storage": {"app.theme": "light"}, "ready": "() => window.appReady"}
+CLIPS = "../clips"                    # relative to this file; default clips/
+
+def setup(cap, chunk):                # optional; runs after each browser launch
+    cap.jump_to(800, 450)
+
+def chunk_A1(cap):                    # chunks are recorded in this order
+    cap.start_clip("02-model")
+    cap.click({"role": "tab", "name": "3D view"}, ms=900, after=2500)
+    cap.mark("tools")
+    cap.hover(cap.page.get_by_text("6 mm Endmill").last, hold=2200)   # Playwright locators work too
+    cap.stop_clip()
+    cap.save_checkpoint("ck-A1.json", cap.eval("() => window.app.getProject()"))
+
+def chunk_A2(cap):
+    cap.eval("(p) => window.app.loadProject(p)", open("ck-A1.json").read())
+    cap.wait_for(js="() => window.app.idle()")
+    ...
+```
+
+```bash
+bin/tutorial-maker capture tutorials/my-tutorial/capture/shoot.py A2
+```
+
+`--from A2` records A2 and every later chunk. Each chunk gets a fresh browser.
+If the renderer crashes during a chunk (it can, in long recordings), the chunk
+is restarted from its beginning (`--retries`, default 2), so a chunk should
+start from the checkpoint the previous one saved. Agents run scripts with
+`capture_run_script` (in the background; `capture_status` reports progress),
+and the finished clips are imported into the project.
+
+The `cap` object has the same actions as the steps (`click`, `hover`,
+`move_to`, `type`, `key`, `drag`, `scroll`, `wait`, `settle`, `wait_for`,
+`mark`, `eval`), plus `page` (the Playwright page) and `run_steps(list)`.
+
+## Tests
+
+```bash
+.venv/bin/python -m unittest discover tests
+```
 
 ## How it works
 
@@ -117,6 +213,8 @@ real duration), `update_clip`, `split_clip`, `delete_clips`, `close_gap`,
 - `tutorialmaker/textimg.py`: text overlays are rendered to PNG with Pillow,
   and both the preview and the export use those images.
 - `tutorialmaker/mcp_server.py`: MCP over stdio.
+- `tutorialmaker/capture.py`: app capture (Playwright, CDP screencast, virtual
+  clock) and the capture script runner.
 - `web/`: the editor UI (plain ES modules, no build step). The preview mixes
   audio with Web Audio, using the same fades and ducking as the export.
 
