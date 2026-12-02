@@ -150,8 +150,12 @@ STEP_SCHEMA = {
                    "after), key (key like 'Escape' or 'ControlOrMeta+a', repeat, after), drag (from, to, ms), "
                    "scroll (target, dy, dx, ticks, gap, settle), wait (ms: hold, recorded), settle (ms: real "
                    "wait cut from the clip), wait_for (text, target or js; timeout; waiting is cut from the "
-                   "clip), set_files (target = a file input, files), eval (js, arg; returns its value), "
-                   "mark (name: a timestamp in the current clip). Times are milliseconds.",
+                   "clip), set_files (target = a file input, files), eval (js, and arg or arg_file = a file "
+                   "whose text is passed as the argument; returns its value), mark (name: a timestamp in the "
+                   "current clip), say (text, voice, speed: a narration line; marks this point and holds until "
+                   "it has been spoken, or with wait='none' carries on while it is spoken; when the clip is on "
+                   "the timeline the line becomes a voiceover there), until_said (hold until the last say line "
+                   "ends). Times are milliseconds. Relative file paths are relative to the recipe's folder.",
     "properties": {"do": {"type": "string"}, "target": TARGET_SCHEMA},
     "required": ["do"],
 }
@@ -162,7 +166,9 @@ CAPTURE_TOOLS = [
                     "per agent; starting again replaces it). Defaults give 1920x1080 frames: a 1600x900 CSS "
                     "viewport at device scale 1.2, light color scheme. A visible cursor is drawn. Clip time is "
                     "virtual: only cursor motion, typing and 'wait' steps take time, so waiting for the app leaves "
-                    "no dead air. Clips are saved in the project's 'captures' folder unless out_dir is given.",
+                    "no dead air. Clips are saved in the project's 'captures' folder unless out_dir is given. "
+                    "Every finished clip's setup and steps are saved in a recipe file, so clips can be redone "
+                    "with capture_retake and the whole session re-recorded with capture_run_script.",
      "inputSchema": {"type": "object", "properties": {
          "url": {"type": "string"},
          "width": {"type": "integer", "default": 1600}, "height": {"type": "integer", "default": 900},
@@ -171,7 +177,10 @@ CAPTURE_TOOLS = [
          "local_storage": {"type": "object", "description": "localStorage values set before the app loads (string values)"},
          "ready": {"type": "string", "description": "JS function or expression to wait for before starting, e.g. '() => window.app'"},
          "settle_ms": {"type": "integer", "default": 1500},
-         "out_dir": {"type": "string", "description": "Absolute folder for the clips"}},
+         "out_dir": {"type": "string", "description": "Absolute folder for the clips"},
+         "recipe": {"type": "string", "description": "Recipe file where each finished clip's setup and steps "
+                    "are saved (default capture.json in the clips folder). An existing recipe is kept and "
+                    "extended."}},
          "required": ["url"]}},
     {"name": "capture_steps",
      "description": "Run cursor and keyboard steps in the capture session, in order (recorded if a clip is "
@@ -186,27 +195,56 @@ CAPTURE_TOOLS = [
      "inputSchema": {"type": "object", "properties": {"target": TARGET_SCHEMA,
                                                       "max_chars": {"type": "integer", "default": 12000}}}},
     {"name": "capture_start_clip",
-     "description": "Start recording a clip with this name (a file name without extension; recording again "
-                    "with the same name overwrites it). Then use capture_steps, including mark steps.",
-     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
+     "description": "Start recording a clip with this name (a file name without extension). setup steps run "
+                    "first, unrecorded, and are saved with the clip: put everything that brings the app to the "
+                    "clip's starting state there (load a project, pick a tab, reset the camera, park the "
+                    "cursor with jump), so capture_retake can redo the clip. Then use capture_steps.",
+     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"},
+                                                      "setup": {"type": "array", "items": STEP_SCHEMA}},
+                     "required": ["name"]}},
     {"name": "capture_stop_clip",
-     "description": "Stop the clip, encode it to MP4 (with <name>.marks.json beside it), and import it into "
-                    "the project's media. Returns the media id, duration and marks (seconds from the clip "
-                    "start). With add_to_timeline, also places it on the video track (at start, or appended).",
+     "description": "Stop the clip, encode it to MP4 (with <name>.marks.json beside it), save its setup and steps "
+                    "in the session recipe, and import it into the project's media. Recording a name again "
+                    "replaces the earlier take in place: its timeline clips switch to the new take (a full-length "
+                    "clip takes the new length, and later clips move by the difference), its say lines are "
+                    "regenerated, and voiceovers placed with place_at_mark follow their marks. With "
+                    "add_to_timeline, a new recording is placed on the video track (at start, or appended) and "
+                    "its say lines become voiceovers. discard=true throws the take away.",
      "inputSchema": {"type": "object", "properties": {
          "import": {"type": "boolean", "default": True},
          "add_to_timeline": {"type": "boolean", "default": False},
-         "start": {"type": "number"}}}},
+         "start": {"type": "number"},
+         "ripple": {"type": "boolean", "default": True, "description": "Move later clips when a retake changes length"},
+         "discard": {"type": "boolean", "default": False}}}},
+    {"name": "capture_retake",
+     "description": "Record a clip of the session recipe again: run its setup, record its steps, and replace the "
+                    "earlier take in the project (see capture_stop_clip). Pass setup and/or steps to change "
+                    "them; they are saved. Opens the capture browser from the recipe if none is open.",
+     "inputSchema": {"type": "object", "properties": {
+         "name": {"type": "string"},
+         "setup": {"type": "array", "items": STEP_SCHEMA},
+         "steps": {"type": "array", "items": STEP_SCHEMA},
+         "recipe": {"type": "string", "description": "Recipe file, when no capture session is open (default: the project's captures/capture.json)"},
+         "ripple": {"type": "boolean", "default": True}},
+         "required": ["name"]}},
+    {"name": "capture_review",
+     "description": "A contact sheet of a recorded clip: frames at its marks (and its last frame), or at the "
+                    "given times, labelled. Use it to check a take.",
+     "inputSchema": {"type": "object", "properties": {
+         "clip": {"type": "string", "description": "Clip name in the capture folder, a media id, or a file path"},
+         "times": {"type": "array", "items": {"type": "number"}},
+         "cols": {"type": "integer", "default": 3}}, "required": ["clip"]}},
     {"name": "capture_stop", "description": "Close the capture browser (a clip still recording is discarded).",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "capture_run_script",
-     "description": "Run a saved capture script (a Python file kept with the tutorial; see the README) in the "
-                    "background, so a re-record is one call. chunks picks chunks by name, start_from runs one "
-                    "chunk and every later one; default all. A chunk whose browser renderer crashes is restarted "
-                    "(retries). Waits up to wait_seconds; then use capture_status. Finished clips are imported "
+     "description": "Re-record from a recipe (the capture.json a capture session saves) or a Python capture "
+                    "script (see the README), in the background, so a re-record is one call. chunks picks clips "
+                    "(recipe) or chunks (script) by name, start_from runs one and every later one; default all. "
+                    "Recipe clips before a chosen one are replayed unrecorded to reach the same app state. After a "
+                    "browser renderer crash the work restarts (retries). Waits up to wait_seconds; then use capture_status. Finished clips are imported "
                     "into the project (with import=true).",
      "inputSchema": {"type": "object", "properties": {
-         "script": {"type": "string", "description": "Absolute path of the script"},
+         "script": {"type": "string", "description": "Absolute path of the recipe (.json) or script (.py)"},
          "chunks": {"type": "array", "items": {"type": "string"}},
          "start_from": {"type": "string"},
          "retries": {"type": "integer", "default": 2},
@@ -465,6 +503,166 @@ class Server:
             raise ToolError("import failed: " + "; ".join(map(str, r["errors"])))
         return r["media"][0]
 
+    def _new_capture(self, url, out, opts, recipe=None):
+        out = os.path.abspath(os.path.expanduser(out))
+        rec = capmod.Recipe(recipe or os.path.join(out, "capture.json"))
+        speech = capmod.speech_in(os.path.join(self._project_dir(), "tts"))
+        cap = capmod.Capture(url, out, recipe=rec, speech=speech, base_dir=os.path.dirname(rec.path), **opts)
+        try:
+            cap.start()
+        except capmod.CaptureError:
+            raise
+        except Exception as e:
+            raise ToolError(f"could not open {url}: {str(e).splitlines()[0][:300]}")
+        return cap
+
+    def _clip_path(self, clip):
+        if os.path.isabs(os.path.expanduser(clip)):
+            return os.path.expanduser(clip)
+        p = self.api.get("/api/state")["project"]
+        if clip in p["media"]:
+            return p["media"][clip]["path"]
+        dirs = [self.cap.out_dir] if self.cap else []
+        dirs.append(os.path.join(self._project_dir(), "captures"))
+        for d in dirs:
+            f = os.path.join(d, clip if clip.endswith(".mp4") else clip + ".mp4")
+            if os.path.isfile(f):
+                return f
+        raise ToolError(f"no recording {clip!r}")
+
+    def _anchors_path(self):
+        return os.path.join(self._project_dir(), "capture-anchors.json")
+
+    def _anchors(self):
+        try:
+            with open(self._anchors_path()) as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return {}
+
+    def _save_anchors(self, anchors):
+        with open(self._anchors_path(), "w") as fh:
+            json.dump(anchors, fh, indent=1)
+
+    def _import_recording(self, rec, add_to_timeline, start, ripple):
+        """Import a finished take. A take of a recording already in the project
+        replaces it in place; say lines become voiceovers and anchored
+        voiceovers follow their marks."""
+        path = rec["path"]
+        p = self.api.get("/api/state")["project"]
+        old_ids = {mid for mid, m in p["media"].items() if m.get("path") == path}
+        m = self._import_clip(path)
+        new_id, new_dur = m["id"], m["duration"]
+        old_ids.discard(new_id)
+        out = {"media_id": new_id}
+        notes = []
+        olds = [(t["id"], c) for t in p["tracks"] for c in t["clips"] if c.get("mediaId") in old_ids]
+        placed = []
+        if olds:
+            if len(olds) == 1:
+                ripple_from, delta = None, 0.0
+            for track, c in olds:
+                od = p["media"][c["mediaId"]]["duration"]
+                cin = c.get("in", 0)
+                if cin >= new_dur - 0.05:
+                    notes.append(f"a timeline clip started {cin:.2f}s into the old take, past the end of the new one; it was removed")
+                    continue
+                full = abs(c["duration"] - (od - cin)) < 0.05
+                dur = new_dur - cin if full else min(c["duration"], new_dur - cin)
+                args = {"mediaId": new_id, "track": track, "start": c["start"], "in": cin, "duration": dur}
+                if c.get("volume", 1) != 1:
+                    args["volume"] = c["volume"]
+                placed.append((args, c))
+                if len(olds) == 1:
+                    ripple_from, delta = c["start"] + c["duration"], dur - c["duration"]
+            self.op("delete", {"clipIds": [c["id"] for _, c in olds]})
+            new_clips = []
+            for args, c in placed:
+                nc = self.op("add_clip", args)["result"]
+                fades = {k: c[k] for k in ("fadeIn", "fadeOut") if c.get(k)}
+                if fades:
+                    self.op("update_clip", {"clipId": nc["id"], "patch": fades})
+                new_clips.append(nc)
+            self.op("remove_media", {"mediaIds": sorted(old_ids)})
+            out["replaced"] = f"{len(new_clips)} timeline clip(s) now use the new take"
+            if ripple and len(olds) == 1 and placed and abs(delta) > 1e-3:
+                anchors = self._anchors()
+                own = {cid for cid, an in anchors.items() if an.get("path") == path}
+                st = self.api.get("/api/state")["project"]
+                ups = [{"clipId": c["id"], "patch": {"start": round(c["start"] + delta, 4)}}
+                       for t in st["tracks"] for c in t["clips"]
+                       if c["start"] >= ripple_from - 1e-3 and c["id"] not in own
+                       and c["id"] != new_clips[0]["id"] and c["start"] + delta >= 0]
+                if ups:
+                    self.op("update_clips", {"updates": ups})
+                    out["rippled"] = f"{len(ups)} later clip(s) moved {delta:+.2f}s"
+        elif add_to_timeline:
+            args = {"mediaId": new_id, "track": "video"}
+            if start is None:
+                # Butt it against the last video clip (to the nearest frame, not the next one).
+                st = self.api.get("/api/state")["project"]
+                vt = next(t for t in st["tracks"] if t["id"] == "video")
+                fps = st["fps"]
+                start = round(max([c["start"] + c["duration"] for c in vt["clips"]] or [0]) * fps) / fps
+            args["start"] = start
+            out["timeline"] = self.op("add_clip", args)["result"]
+        elif old_ids:
+            self.op("remove_media", {"mediaIds": sorted(old_ids)})
+        notes += self._place_voices(path)
+        if notes:
+            out["notes"] = notes
+        return out
+
+    def _place_voices(self, path):
+        """Re-create this recording's say lines as voiceovers and move anchored
+        voiceovers to their marks, on the recording's first timeline clip."""
+        notes = []
+        anchors = self._anchors()
+        st = self.api.get("/api/state")["project"]
+        clips = {c["id"]: c for t in st["tracks"] for c in t["clips"]}
+        anchors = {k: v for k, v in anchors.items() if k in clips}
+        mids = {mid for mid, m in st["media"].items() if m.get("path") == path}
+        vids = sorted((c for c in clips.values() if c.get("mediaId") in mids), key=lambda c: c["start"])
+        owned = [cid for cid, an in anchors.items() if an.get("path") == path and an.get("owned")]
+        if owned:
+            self.op("delete", {"clipIds": owned})
+            for cid in owned:
+                anchors.pop(cid)
+        marks = capmod.read_marks(path) or {}
+
+        def at(mark):
+            t = marks.get(mark)
+            if t is None:
+                return None
+            for v in vids:
+                if v.get("in", 0) - 1e-3 <= t <= v.get("in", 0) + v["duration"] + 1e-3:
+                    return v["start"] + t - v.get("in", 0)
+            return None
+        if vids:
+            for line in capmod.read_lines(path):
+                t0 = at(line["mark"])
+                if t0 is None:
+                    notes.append(f"say line at {line['mark']!r} is trimmed out; no voiceover made")
+                    continue
+                args = {"text": line["text"], "start": round(t0, 4), "speed": line.get("speed", 1.0)}
+                if line.get("voice"):
+                    args["voice"] = line["voice"]
+                r = self.op("add_voiceover", args, wait=True)["result"]
+                anchors[r["id"]] = {"path": path, "mark": line["mark"], "offset": 0, "owned": True}
+            ups = []
+            for cid, an in anchors.items():
+                if an.get("path") != path or an.get("owned"):
+                    continue
+                t0 = at(an["mark"])
+                if t0 is None:
+                    notes.append(f"clip {cid} was placed at mark {an['mark']!r}, which the new take does not have; left where it was")
+                    continue
+                ups.append({"clipId": cid, "patch": {"start": round(max(0, t0 + an.get("offset", 0)), 4)}})
+            if ups:
+                self.op("update_clips", {"updates": ups})
+        self._save_anchors(anchors)
+        return notes
+
     def _session(self):
         if not self.cap:
             raise ToolError("no capture session; call capture_start first")
@@ -483,14 +681,13 @@ class Server:
             out = a.get("out_dir") or os.path.join(self._project_dir(), "captures")
             opts = {k: a[k] for k in ("width", "height", "dpr", "color_scheme", "local_storage", "ready", "settle_ms")
                     if k in a}
-            cap = capmod.Capture(a["url"], out, **opts)
-            try:
-                cap.start()
-            except Exception as e:
-                raise ToolError(f"could not open {a['url']}: {str(e).splitlines()[0][:300]}")
+            cap = self._new_capture(a["url"], out, opts, a.get("recipe"))
             self.cap = cap
-            return {"url": cap.page.url, "viewport": f"{cap.width}x{cap.height}", "frames": "%dx%d" % cap.out_size,
-                    "out_dir": cap.out_dir}
+            r = {"url": cap.page.url, "viewport": f"{cap.width}x{cap.height}", "frames": "%dx%d" % cap.out_size,
+                 "out_dir": cap.out_dir, "recipe": cap.recipe.path}
+            if cap.recipe.names():
+                r["recipe_clips"] = cap.recipe.names()
+            return r
         if name == "capture_steps":
             cap = self._session()
             try:
@@ -514,19 +711,59 @@ class Server:
             return text if len(text) <= n else text[:n] + f"\n… ({len(text) - n} more characters; inspect a target)"
         if name == "capture_start_clip":
             cap = self._session()
-            cap.start_clip(a["name"])
+            cap.start_clip(a["name"], a.get("setup"))
             return {"recording": a["name"], "file": os.path.join(cap.out_dir, a["name"] + ".mp4")}
         if name == "capture_stop_clip":
-            r = self._session().stop_clip()
+            cap = self._session()
+            if a.get("discard"):
+                cap.discard_clip()
+                return {"discarded": True}
+            r = cap.stop_clip()
             if a.get("import", True):
-                m = self._import_clip(r["path"])
-                r["media_id"] = m["id"]
-                if a.get("add_to_timeline"):
-                    args = {"mediaId": m["id"], "track": "video"}
-                    if "start" in a:
-                        args["start"] = a["start"]
-                    r["timeline"] = self.op("add_clip", args)
+                r.update(self._import_recording(r, a.get("add_to_timeline"), a.get("start"), a.get("ripple", True)))
             return r
+        if name == "capture_retake":
+            cap = self.cap
+            if cap is None or cap.crashed:
+                path = a.get("recipe") or os.path.join(self._project_dir(), "captures", "capture.json")
+                rec = capmod.Recipe(path)
+                if not rec.data.get("start", {}).get("url"):
+                    raise ToolError(f"no recipe with a start URL at {path}")
+                opts = dict(rec.data["start"])
+                url = opts.pop("url")
+                self.close()
+                cap = self._new_capture(url, os.path.dirname(rec.path), opts, rec.path)
+                self.cap = cap
+            entry = cap.recipe.clip(a["name"])
+            if not entry and not a.get("steps"):
+                raise ToolError(f"no clip {a['name']!r} in the recipe; clips: {', '.join(cap.recipe.names()) or 'none'}")
+            entry = entry or {"setup": [], "steps": []}
+            setup = a["setup"] if "setup" in a else entry["setup"]
+            steps = a["steps"] if "steps" in a else entry["steps"]
+            if cap.clip:
+                raise ToolError(f"clip {cap.clip.name!r} is recording; stop it first")
+            cap.start_clip(a["name"], setup)
+            try:
+                cap.run_steps(steps)
+            except Exception:
+                if cap.clip and not cap.crashed:
+                    cap.discard_clip()
+                raise
+            r = cap.stop_clip()
+            r.update(self._import_recording(r, False, None, a.get("ripple", True)))
+            return r
+        if name == "capture_review":
+            path = self._clip_path(a["clip"])
+            times = a.get("times")
+            if times:
+                labels = [f"{t:.2f}s" for t in times]
+            else:
+                marks = sorted((v, k) for k, v in (capmod.read_marks(path) or {}).items()
+                               if isinstance(v, (int, float)))
+                dur = float(capmod.mediamod_duration(path))
+                times = [0.0] + [v for v, _ in marks] + [max(0.0, dur - 0.05)]
+                labels = ["start"] + [f"{k} {v:.2f}s" for v, k in marks] + [f"end {dur:.2f}s"]
+            return {"_image": base64.b64encode(capmod.contact_sheet(path, times, labels, int(a.get("cols", 3)))).decode()}
         if name == "capture_stop":
             had = bool(self.cap)
             self.close()
@@ -570,7 +807,12 @@ class Server:
                 raise ToolError(f"that puts the clip at {start} s, before the timeline starts")
             if a["clip_id"] not in clips:
                 raise ToolError(f"no clip {a['clip_id']!r}")
-            return self.op("update_clip", {"clipId": a["clip_id"], "patch": {"start": start}}, wait=True)
+            r = self.op("update_clip", {"clipId": a["clip_id"], "patch": {"start": start}}, wait=True)
+            anchors = self._anchors()
+            anchors[a["clip_id"]] = {"path": p["media"][v["mediaId"]]["path"], "mark": a["mark"],
+                                     "offset": float(a.get("offset", 0))}
+            self._save_anchors(anchors)
+            return r
         raise ToolError(f"unknown tool {name}")
 
     def _job_status(self, job_id, wait):
@@ -586,7 +828,7 @@ class Server:
         for c in clips:
             if job["import"] and c["path"] not in job["imported"]:
                 try:
-                    job["imported"][c["path"]] = self._import_clip(c["path"])["id"]
+                    job["imported"][c["path"]] = self._import_recording(c, False, None, True)["media_id"]
                 except ToolError as e:
                     job["imported"][c["path"]] = f"import failed: {e}"
             if c["path"] in job["imported"]:
@@ -673,9 +915,11 @@ def _loop(srv, send):
                                           "watching the editor; edits appear there live and can be undone. "
                                           "The capture_* tools record clips of a web app (full HD, real speed, "
                                           "visible cursor): capture_start, then capture_start_clip, "
-                                          "capture_steps (with mark steps), capture_stop_clip, which imports "
-                                          "the clip and its marks; place_at_mark lines a voiceover up with a "
-                                          "mark. capture_run_script re-records from a saved script."}
+                                          "capture_steps (with mark and say steps), capture_stop_clip, which "
+                                          "imports the clip with its marks and narration; capture_review checks "
+                                          "a take; capture_retake redoes a clip in place from the saved recipe; "
+                                          "place_at_mark lines a clip up with a mark. capture_run_script "
+                                          "re-records a recipe or script."}
             elif method == "ping":
                 result = {}
             elif method == "tools/list":

@@ -66,6 +66,10 @@ class Clip:
         os.makedirs(self.dir)
         self.frames = []      # (jpeg path, wall time the frame was drawn)
         self.marks = {}
+        self.lines = []       # narration from say steps: {mark, text, voice, speed, duration}
+        self.setup = []       # steps run before recording (saved in the recipe)
+        self.steps = []       # recorded steps (saved in the recipe)
+        self.said_until = 0.0
         self.t0 = cap.t
 
     def on_frame(self, f):
@@ -114,16 +118,20 @@ class Clip:
             raise CaptureError("ffmpeg failed: " + err.strip()[-400:])
         duration = round(t_end - self.t0, 2)
         with open(os.path.join(self.out_dir, f"{self.name}.marks.json"), "w") as fh:
-            json.dump({"duration": duration, **self.marks}, fh)
-        return {"path": out, "name": self.name, "duration": duration, "frames": len(self.frames),
-                "marks": dict(self.marks)}
+            json.dump({"duration": duration, **self.marks, **({"lines": self.lines} if self.lines else {})}, fh)
+        r = {"path": out, "name": self.name, "duration": duration, "frames": len(self.frames),
+             "marks": dict(self.marks)}
+        if self.lines:
+            r["lines"] = list(self.lines)
+        return r
 
 
 class Capture:
     """One browser page to record. Times given to actions are milliseconds."""
 
     def __init__(self, url, out_dir, width=1600, height=900, dpr=1.2, color_scheme="light",
-                 local_storage=None, ready=None, settle_ms=1500, fps=30, headless=True, log=None):
+                 local_storage=None, ready=None, settle_ms=1500, fps=30, headless=True, log=None,
+                 recipe=None, speech=None, base_dir=None):
         self.url, self.out_dir = url, os.path.abspath(os.path.expanduser(out_dir))
         self.width, self.height, self.dpr = int(width), int(height), float(dpr)
         self.out_size = (round(self.width * self.dpr / 2) * 2, round(self.height * self.dpr / 2) * 2)
@@ -136,6 +144,12 @@ class Capture:
         self.clip = None
         self.crashed = False
         self._pw = self.browser = self.page = self.cdp = None
+        self.options = {"url": url, "width": self.width, "height": self.height, "dpr": self.dpr,
+                        "color_scheme": color_scheme, "local_storage": self.local_storage, "ready": ready,
+                        "settle_ms": settle_ms}
+        self.recipe = recipe          # Recipe: where finished clips' steps are saved
+        self.speech = speech          # (text, voice, speed) -> seconds, for say steps
+        self.base_dir = base_dir or self.out_dir   # relative file paths in steps
 
     # -- lifecycle
     def start(self):
@@ -388,6 +402,35 @@ class Capture:
         if settle:
             self.settle(settle)
 
+    def path(self, p):
+        return os.path.join(self.base_dir, os.path.expanduser(p))
+
+    def say(self, text, voice=None, speed=1.0, name=None, wait="full", pad=300):
+        """Narration: mark this point for a voiceover line and, by default, hold
+        until it has been spoken (wait="none" carries on while it is spoken)."""
+        if not self.clip:
+            raise CaptureError("say needs a recording clip")
+        if not self.speech:
+            raise CaptureError("say needs speech generation (not available here)")
+        speed = float(speed or 1.0)
+        dur = self.speech(text, voice, speed)
+        name = name or f"line{len(self.clip.lines) + 1}"
+        t = self.mark(name)
+        self.clip.lines.append({"mark": name, "text": text, "voice": voice, "speed": speed,
+                                "duration": round(dur, 3)})
+        self.clip.steps.append({"do": "say", "text": text, **({"voice": voice} if voice else {}),
+                                **({"speed": speed} if speed != 1.0 else {}), "name": name, "wait": wait,
+                                "pad": pad})
+        self.clip.said_until = self.t + dur
+        if wait != "none":
+            self.wait(dur * 1000 + pad)
+        return {"mark": name, "at": t, "duration": round(dur, 3)}
+
+    def until_said(self, pad=300):
+        """Hold until the last say line has been spoken."""
+        if self.clip and self.clip.said_until > self.t:
+            self.wait((self.clip.said_until - self.t) * 1000 + pad)
+
     def eval(self, js, arg=None):
         self._check()
         return self.page.evaluate(js, arg)
@@ -403,13 +446,22 @@ class Capture:
             fh.write(data if isinstance(data, str) else json.dumps(data))
 
     # -- clips
-    def start_clip(self, name):
+    def start_clip(self, name, setup=None):
+        """Run the setup steps (not recorded; saved with the clip so a retake
+        starts from the same state), then start recording."""
         self._alive()
         if self.clip:
             raise CaptureError(f"clip {self.clip.name!r} is still recording; stop it first")
         if not name or os.path.basename(name) != name or name.startswith("."):
             raise CaptureError(f"bad clip name {name!r}")
+        setup = list(setup or [])
+        if setup:
+            try:
+                self.run_steps(setup)
+            except CaptureError as e:
+                raise CaptureError(f"setup: {e}")
         self.clip = Clip(self, name, self.out_dir)
+        self.clip.setup = setup
         clip = self.clip
 
         def on_frame(f):
@@ -446,7 +498,21 @@ class Capture:
             self.clip = None
         r = clip.encode(t_end)
         self.log(f"clip {r['name']} {r['frames']} frames {r['duration']}s")
+        if self.recipe is not None:
+            self.recipe.put(clip.name, clip.setup, clip.steps, self.options)
+            r["recipe"] = self.recipe.path
         return r
+
+    def discard_clip(self):
+        if not self.clip:
+            raise CaptureError("no clip is recording")
+        self._alive()
+        try:
+            self.cdp.send("Page.stopScreencast")
+        finally:
+            self.cdp.remove_listener("Page.screencastFrame", self._frame_handler)
+            shutil.rmtree(self.clip.dir, ignore_errors=True)
+            self.clip = None
 
     # -- JSON steps (what the MCP tools and simple scripts use)
     def run_step(self, s):
@@ -476,16 +542,25 @@ class Capture:
         elif do == "wait_for":
             self.wait_for(target=tgt, **_pick(s, "text", "js", "state", "timeout", "settle"))
         elif do == "set_files":
-            self.set_files(tgt, s["files"])
+            files = s["files"] if isinstance(s["files"], list) else [s["files"]]
+            self.set_files(tgt, [self.path(f) for f in files])
         elif do == "eval":
-            return self.eval(s["js"], s.get("arg"))
+            arg = s.get("arg")
+            if s.get("arg_file"):
+                with open(self.path(s["arg_file"]), errors="replace") as fh:
+                    arg = fh.read()
+            return self.eval(s["js"], arg)
+        elif do == "say":
+            return self.say(s["text"], **_pick(s, "voice", "speed", "name", "wait", "pad"))
+        elif do == "until_said":
+            self.until_said(**_pick(s, "pad"))
         elif do == "mark":
             return self.mark(s["name"])
         elif do == "jump":
             self.jump_to(*self.point(tgt if tgt is not None else s))
         else:
             raise CaptureError(f"unknown step {do!r}; use click, double_click, hover, move, jump, type, key, "
-                               "drag, scroll, wait, settle, wait_for, set_files, eval or mark")
+                               "drag, scroll, wait, settle, wait_for, set_files, eval, say, until_said or mark")
 
     def run_steps(self, steps):
         out = []
@@ -496,6 +571,8 @@ class Capture:
                 raise
             except Exception as e:
                 raise CaptureError(f"step {i + 1} ({s.get('do')}) failed: {str(e).splitlines()[0][:300]}")
+            if self.clip is not None and s.get("do") not in ("say",):
+                self.clip.steps.append(s)
             if r is not None:
                 out.append({"step": i + 1, "result": r})
         return out
@@ -513,7 +590,172 @@ def read_marks(media_path):
             d = json.load(fh)
     except (OSError, ValueError):
         return None
-    return {k: v for k, v in d.items() if k != "duration"}
+    return {k: v for k, v in d.items() if k not in ("duration", "lines")}
+
+
+def mediamod_duration(path):
+    from . import media as mediamod
+    return mediamod.probe(path)["duration"]
+
+
+def read_lines(media_path):
+    """Narration lines (from say steps) saved next to a recorded clip."""
+    p = os.path.splitext(media_path)[0] + ".marks.json"
+    try:
+        with open(p) as fh:
+            return json.load(fh).get("lines") or []
+    except (OSError, ValueError):
+        return []
+
+
+def speech_in(cache_dir):
+    """A speech-duration function that generates Kokoro audio into cache_dir
+    (the project's tts folder, so the editor reuses it for the voiceover)."""
+    from . import media as mediamod, tts
+
+    def speech(text, voice, speed):
+        try:
+            path = tts.synthesize(text, voice or tts.DEFAULT_VOICE, float(speed or 1.0), cache_dir)
+        except tts.TTSError as e:
+            raise CaptureError(f"speech generation failed: {e}")
+        return mediamod.probe(path)["duration"]
+    os.makedirs(cache_dir, exist_ok=True)
+    return speech
+
+
+def contact_sheet(video, times, labels=None, cols=3, width=640):
+    """A JPEG grid of frames of a video at the given times, labelled."""
+    from io import BytesIO
+    from PIL import Image, ImageDraw, ImageFont
+    labels = labels or [f"{t:.2f}s" for t in times]
+    tiles = []
+    for t in times:
+        out = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0, t):.3f}", "-i", video, "-frames:v", "1",
+                              "-vf", f"scale={width}:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-"],
+                             capture_output=True)
+        if out.returncode or not out.stdout:
+            raise CaptureError(f"could not read a frame at {t:.2f}s of {os.path.basename(video)}")
+        tiles.append(Image.open(BytesIO(out.stdout)).convert("RGB"))
+    w, h = tiles[0].size
+    cols = max(1, min(cols, len(tiles)))
+    rows = (len(tiles) + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * w + (cols - 1) * 6, rows * (h + 30) + (rows - 1) * 6), "#222")
+    draw = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 20)
+    except OSError:
+        font = ImageFont.load_default()
+    for i, (im, lab) in enumerate(zip(tiles, labels)):
+        x, y = (i % cols) * (w + 6), (i // cols) * (h + 36)
+        sheet.paste(im, (x, y + 30))
+        draw.text((x + 6, y + 4), lab, fill="#fff", font=font)
+    buf = BytesIO()
+    sheet.save(buf, "JPEG", quality=82)
+    return buf.getvalue()
+
+
+class Recipe:
+    """The clips of a capture session: start options, and each clip's setup
+    and recorded steps, in order. Saved as JSON after every clip so the
+    session can be re-recorded (capture_retake, capture_run_script)."""
+
+    def __init__(self, path):
+        self.path = os.path.abspath(os.path.expanduser(path))
+        self.data = {"version": 1, "start": {}, "clips": []}
+        if os.path.isfile(self.path):
+            with open(self.path) as fh:
+                self.data = json.load(fh)
+
+    def clip(self, name):
+        return next((c for c in self.data["clips"] if c["name"] == name), None)
+
+    def names(self):
+        return [c["name"] for c in self.data["clips"]]
+
+    def put(self, name, setup, steps, options=None):
+        if options:
+            self.data["start"] = {k: v for k, v in options.items() if v not in (None, {})}
+        entry = {"name": name, "setup": list(setup), "steps": list(steps)}
+        old = self.clip(name)
+        if old:
+            self.data["clips"][self.data["clips"].index(old)] = entry
+        else:
+            self.data["clips"].append(entry)
+        self.save()
+
+    def save(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(self.data, fh, indent=1)
+        os.replace(tmp, self.path)
+
+
+def run_recipe(path, names=None, start_from=None, retries=2, out_dir=None, emit=print, log=None, speech=None):
+    """Re-record the clips of a recipe in one browser. Clips not asked for that
+    come before an asked-for clip are replayed unrecorded, so the app reaches the
+    same state. After a renderer crash, the browser restarts and the replay
+    resumes from the first clip, unrecorded up to the one that crashed."""
+    rec = Recipe(path)
+    clips = rec.data["clips"]
+    known = rec.names()
+    if not clips:
+        raise CaptureError(f"{os.path.basename(path)} has no clips")
+    if start_from:
+        if start_from not in known:
+            raise CaptureError(f"no clip {start_from!r}; clips: {', '.join(known)}")
+        wanted = set(known[known.index(start_from):])
+    elif names:
+        bad = [n for n in names if n not in known]
+        if bad:
+            raise CaptureError(f"no clip {', '.join(bad)}; clips: {', '.join(known)}")
+        wanted = set(names)
+    else:
+        wanted = set(known)
+    last = max(i for i, c in enumerate(clips) if c["name"] in wanted)
+    opts = dict(rec.data.get("start") or {})
+    url = opts.pop("url")
+    out_dir = os.path.abspath(out_dir or os.path.dirname(rec.path))
+    speech = speech or speech_in(os.path.join(out_dir, ".tts"))
+    done = []
+    unrecorded = lambda c: c["setup"] + [s for s in c["steps"] if s.get("do") not in ("mark", "say")]
+    i, attempt, cap = 0, 0, None
+    try:
+        while i <= last:
+            c = clips[i]
+            try:
+                if cap is None:
+                    cap = Capture(url, out_dir, log=log, speech=speech, base_dir=os.path.dirname(rec.path), **opts)
+                    cap.start()
+                    for j in range(i):     # bring the app back to the state this clip starts from
+                        emit(f"REPLAY {clips[j]['name']}")
+                        cap.run_steps(unrecorded(clips[j]))
+                if c["name"] in wanted:
+                    emit(f"CHUNK {c['name']}" + (f" (retry {attempt})" if attempt else ""))
+                    cap.start_clip(c["name"], c["setup"])
+                    cap.run_steps(c["steps"])
+                    r = cap.stop_clip()
+                    emit("CLIP " + json.dumps(r))
+                    done.append(r)
+                else:
+                    emit(f"REPLAY {c['name']}")
+                    cap.run_steps(unrecorded(c))
+                i += 1
+                attempt = 0
+            except Exception as e:
+                crashed = (cap is not None and cap.crashed) or isinstance(e, RendererCrashed) or "crash" in str(e).lower()
+                if cap:
+                    cap.close()
+                cap = None
+                if crashed and attempt < int(retries):
+                    attempt += 1
+                    emit(f"CRASH {c['name']}: restarting the browser")
+                    continue
+                raise CaptureError(f"clip {c['name']} failed: {str(e).splitlines()[0][:400]}") from e
+    finally:
+        if cap:
+            cap.close()
+    return done
 
 
 # -- capture scripts ---------------------------------------------------------
@@ -581,7 +823,7 @@ def _run_chunks(mod, chunks, out_dir, opts, retries, emit, log, clips):
     setup = getattr(mod, "setup", None)
     for name, fn in chunks:
         for attempt in range(int(retries) + 1):
-            cap = Capture(mod.URL, out_dir, log=log, **opts)
+            cap = Capture(mod.URL, out_dir, log=log, speech=speech_in(os.path.join(out_dir, ".tts")), **opts)
             done = []
             orig = cap.stop_clip
 

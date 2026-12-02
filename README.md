@@ -124,11 +124,31 @@ and the time between tool calls are cut, so there is no dead air.
   folder unless `out_dir` is given.
 - `capture_inspect` lists the page's roles and accessible names;
   `capture_screenshot` shows the page.
-- `capture_start_clip` starts recording; `capture_steps` runs steps; and
-  `capture_stop_clip` encodes the MP4, writes `<clip>.marks.json` beside it,
-  imports it, and can put it on the timeline.
+- `capture_start_clip` runs the clip's `setup` steps (unrecorded) and starts
+  recording; `capture_steps` runs steps; and `capture_stop_clip` encodes the
+  MP4, writes `<clip>.marks.json` beside it, imports it, and can put it on the
+  timeline.
+- `capture_review` shows a contact sheet of a clip at its marks.
 - `place_at_mark` moves a clip (usually a voiceover) to a mark of a recorded
-  clip on the timeline. `get_timeline` shows each recording's marks.
+  clip on the timeline, and keeps it there through retakes. `get_timeline`
+  shows each recording's marks.
+
+**Narration.** A `say` step marks a point for a voiceover line and holds until
+the line has been spoken (`"wait": "none"` carries on while it is spoken;
+`until_said` holds until it ends). The speech is generated while recording, so
+holds match the narration on the first take, and when the clip is on the
+timeline each line becomes a voiceover at its mark.
+
+**Retakes.** Every finished clip's setup and steps are saved in a recipe,
+`capture.json` in the clips folder. Put whatever brings the app to the clip's
+starting state in its `setup` (load a project, pick a tab, reset the camera,
+park the cursor). `capture_retake` records a clip again from the recipe, with
+changed steps if given. Recording a clip name again replaces the earlier take
+in place: its timeline clip switches to the new take and takes its length,
+later clips move by the difference, its narration is regenerated, and
+voiceovers placed with `place_at_mark` follow their marks. `capture_run_script`
+re-records a recipe (all clips, `chunks`, or `start_from`), replaying earlier
+clips unrecorded so the app reaches the same state.
 
 Steps are objects like these. Targets use accessible roles and names, or
 `text`, `label`, `placeholder`, `title`, `testid`, `selector`, or `x`/`y`, with
@@ -149,12 +169,19 @@ is cursor travel time, and `after`/`hold` is the hold afterwards.
 
 Other steps: `double_click`, `move`, `jump` (moves the cursor without
 animating, before a clip starts), `settle` (real wait, cut from the clip),
-`set_files` (file inputs), `eval` (runs JS and returns its value).
+`set_files` (file inputs), `eval` (runs JS and returns its value; `arg_file`
+passes a file's text, e.g. a project to load), `say` and `until_said`.
+
+```json
+{"do": "eval", "js": "(t) => window.app.loadProject(t)", "arg_file": "demo.camj"}
+```
 
 ### Capture scripts
 
-For a tutorial you'll re-record, keep the steps in a Python script with the
-tutorial, so a re-record is one command:
+A capture session's recipe already makes a re-record one command
+(`bin/tutorial-maker capture captures/capture.json [CLIP ...]`). For logic a
+recipe can't hold (loops, conditions, app helpers), write a Python script
+instead:
 
 ```python
 # tutorials/my-tutorial/capture/shoot.py

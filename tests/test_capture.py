@@ -111,6 +111,45 @@ def chunk_one(cap):
         self.assertTrue(any(l.startswith("CRASH one") for l in lines))
         self.assertTrue(os.path.isfile(os.path.join(self.dir, "clips", "one.mp4")))
 
+    def test_recipe_say_and_replay(self):
+        out = os.path.join(self.dir, "clips")
+        rec = capture.Recipe(os.path.join(out, "capture.json"))
+        speech = lambda text, voice, speed: 1.0          # a 1 s line, no TTS needed
+        cap = capture.Capture(self.url, out, settle_ms=0, recipe=rec, speech=speech)
+        cap.start()
+        self.addCleanup(cap.close)
+        cap.start_clip("a", setup=[{"do": "jump", "x": 300, "y": 300}])
+        cap.run_steps([{"do": "say", "text": "Press it.", "wait": "none"},
+                       {"do": "click", "target": {"role": "button", "name": "Press me"}, "ms": 200, "after": 100},
+                       {"do": "until_said", "pad": 0}, {"do": "mark", "name": "end"}])
+        r = cap.stop_clip()
+        self.assertAlmostEqual(r["marks"]["end"], 1.0, delta=0.02)   # held until the line was spoken
+        self.assertEqual(capture.read_lines(r["path"])[0]["text"], "Press it.")
+        self.assertEqual(capture.read_marks(r["path"]), r["marks"])  # lines are not marks
+        cap.start_clip("b")
+        cap.run_steps([{"do": "type", "target": {"placeholder": "Name"}, "text": "x", "after": 100}])
+        cap.stop_clip()
+        cap.close()
+        saved = capture.Recipe(rec.path)
+        self.assertEqual(saved.names(), ["a", "b"])
+        self.assertEqual(saved.clip("a")["setup"], [{"do": "jump", "x": 300, "y": 300}])
+        self.assertEqual([s["do"] for s in saved.clip("a")["steps"]], ["say", "click", "until_said", "mark"])
+        self.assertEqual(saved.data["start"]["url"], self.url)
+        lines = []
+        done = capture.run_recipe(rec.path, ["b"], emit=lines.append, log=lambda *a: None, speech=speech)
+        self.assertEqual([c["name"] for c in done], ["b"])
+        self.assertEqual(lines[:2], ["REPLAY a", "CHUNK b"])
+
+    def test_contact_sheet(self):
+        cap = capture.Capture(self.url, os.path.join(self.dir, "clips"), settle_ms=0)
+        cap.start()
+        self.addCleanup(cap.close)
+        cap.start_clip("s")
+        cap.wait(500)
+        r = cap.stop_clip()
+        jpg = capture.contact_sheet(r["path"], [0, 0.4], ["a", "b"])
+        self.assertTrue(jpg.startswith(b"\xff\xd8"))
+
 
 if __name__ == "__main__":
     unittest.main()

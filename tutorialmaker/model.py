@@ -210,7 +210,9 @@ class Project:
     def frame_up(self, t):
         """Round a time up to a frame boundary (for appending after a clip)."""
         fps = self.data["fps"]
-        return round(math.ceil(round(float(t) * fps, 6)) / fps, 4)
+        # Times are stored to 4 decimals, so 116/30 s comes back as 3.8667;
+        # tolerate that instead of rounding up to the next frame.
+        return round(math.ceil(round(float(t) * fps, 2)) / fps, 4)
 
     def track_end(self, track):
         return round(max((c["start"] + c["duration"] for c in track["clips"]), default=0.0), 4)
