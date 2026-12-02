@@ -112,6 +112,7 @@ class Clip:
         except BrokenPipeError:
             pass
         err = proc.stderr.read().decode(errors="replace")
+        proc.stderr.close()
         proc.wait()
         shutil.rmtree(self.dir, ignore_errors=True)
         if proc.returncode:
@@ -144,7 +145,7 @@ class Capture:
         self.clip = None
         self.crashed = False
         self._pw = self.browser = self.page = self.cdp = None
-        self.options = {"url": url, "width": self.width, "height": self.height, "dpr": self.dpr,
+        self.options = {"url": url, "out_dir": self.out_dir, "width": self.width, "height": self.height, "dpr": self.dpr,
                         "color_scheme": color_scheme, "local_storage": self.local_storage, "ready": ready,
                         "settle_ms": settle_ms}
         self.recipe = recipe          # Recipe: where finished clips' steps are saved
@@ -251,7 +252,8 @@ class Capture:
     def locate(self, target):
         """A Playwright Locator, a selector string, or a dict:
         role+name, text, label, placeholder, title, alt, testid or selector; with
-        optional exact, has_text, within (another target), nth, visible (default true)."""
+        optional exact, has_text, within (another target), nth, visible (default true).
+        label matches the whole label unless exact is false; the others match parts."""
         from playwright.sync_api import Locator
         if isinstance(target, Locator):
             return target
@@ -270,7 +272,7 @@ class Capture:
         elif "text" in target:
             loc = root.get_by_text(target["text"], exact=bool(exact))
         elif "label" in target:
-            loc = root.get_by_label(target["label"], exact=bool(exact))
+            loc = root.get_by_label(target["label"], exact=True if exact is None else bool(exact))
         elif "placeholder" in target:
             loc = root.get_by_placeholder(target["placeholder"], exact=bool(exact))
         elif "title" in target:
@@ -692,10 +694,11 @@ class Recipe:
 
 
 def run_recipe(path, names=None, start_from=None, retries=2, out_dir=None, emit=print, log=None, speech=None):
-    """Re-record the clips of a recipe in one browser. Clips not asked for that
-    come before an asked-for clip are replayed unrecorded, so the app reaches the
-    same state. After a renderer crash, the browser restarts and the replay
-    resumes from the first clip, unrecorded up to the one that crashed."""
+    """Re-record the clips of a recipe in one browser. A clip with setup steps
+    starts from them; a clip without them depends on the clips before it, which
+    are replayed unrecorded (back to the nearest clip that has setup) so the app
+    reaches the same state. After a renderer crash the browser restarts and that
+    replay runs again."""
     rec = Recipe(path)
     clips = rec.data["clips"]
     known = rec.names()
@@ -713,21 +716,35 @@ def run_recipe(path, names=None, start_from=None, retries=2, out_dir=None, emit=
     else:
         wanted = set(known)
     last = max(i for i, c in enumerate(clips) if c["name"] in wanted)
+
+    def base(i):
+        """First clip to replay so that clip i starts in the right state."""
+        while i > 0 and not clips[i]["setup"]:
+            i -= 1
+        return i
+    needed = set()
+    for i, c in enumerate(clips):
+        if c["name"] in wanted:
+            needed.update(range(base(i), i + 1))
     opts = dict(rec.data.get("start") or {})
     url = opts.pop("url")
-    out_dir = os.path.abspath(out_dir or os.path.dirname(rec.path))
+    saved_out = opts.pop("out_dir", None)
+    out_dir = os.path.abspath(out_dir or saved_out or os.path.dirname(rec.path))
     speech = speech or speech_in(os.path.join(out_dir, ".tts"))
     done = []
     unrecorded = lambda c: c["setup"] + [s for s in c["steps"] if s.get("do") not in ("mark", "say")]
-    i, attempt, cap = 0, 0, None
+    i, attempt, cap = min(needed), 0, None
     try:
         while i <= last:
             c = clips[i]
+            if i not in needed:
+                i += 1
+                continue
             try:
                 if cap is None:
                     cap = Capture(url, out_dir, log=log, speech=speech, base_dir=os.path.dirname(rec.path), **opts)
                     cap.start()
-                    for j in range(i):     # bring the app back to the state this clip starts from
+                    for j in range(base(i), i):     # bring the app back to the state this clip starts from
                         emit(f"REPLAY {clips[j]['name']}")
                         cap.run_steps(unrecorded(clips[j]))
                 if c["name"] in wanted:

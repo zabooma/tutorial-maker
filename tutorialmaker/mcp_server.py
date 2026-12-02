@@ -137,7 +137,8 @@ TARGET_SCHEMA = {
     "description": "What to act on. A dict: {role, name} (accessible role and name, e.g. {\"role\": \"button\", "
                    "\"name\": \"Add\", \"exact\": true}), or {text}, {label}, {placeholder}, {title}, {testid} or "
                    "{selector} (CSS or Playwright selector); optional exact, has_text, within (another target), "
-                   "nth. Or {x, y} in CSS pixels. A plain string is a Playwright selector. capture_inspect lists "
+                   "nth. label matches the whole label unless exact is false; role names and text match parts "
+                   "unless exact is true. Or {x, y} in CSS pixels. A plain string is a Playwright selector. capture_inspect lists "
                    "roles and names.",
 }
 
@@ -240,7 +241,7 @@ CAPTURE_TOOLS = [
      "description": "Re-record from a recipe (the capture.json a capture session saves) or a Python capture "
                     "script (see the README), in the background, so a re-record is one call. chunks picks clips "
                     "(recipe) or chunks (script) by name, start_from runs one and every later one; default all. "
-                    "Recipe clips before a chosen one are replayed unrecorded to reach the same app state. After a "
+                    "A recipe clip with setup steps starts from them; one without is preceded by an unrecorded replay of the clips before it. Clips are written to the folder the session used unless out_dir is given. After a "
                     "browser renderer crash the work restarts (retries). Waits up to wait_seconds; then use capture_status. Finished clips are imported "
                     "into the project (with import=true).",
      "inputSchema": {"type": "object", "properties": {
@@ -731,8 +732,9 @@ class Server:
                     raise ToolError(f"no recipe with a start URL at {path}")
                 opts = dict(rec.data["start"])
                 url = opts.pop("url")
+                out = opts.pop("out_dir", None) or os.path.dirname(rec.path)
                 self.close()
-                cap = self._new_capture(url, os.path.dirname(rec.path), opts, rec.path)
+                cap = self._new_capture(url, out, opts, rec.path)
                 self.cap = cap
             entry = cap.recipe.clip(a["name"])
             if not entry and not a.get("steps"):

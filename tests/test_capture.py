@@ -17,7 +17,7 @@ except ImportError:
 
 PAGE = """<!doctype html><body style="margin:0;font:20px sans-serif">
 <button onclick="o.textContent='clicked'">Press me</button>
-<input placeholder="Name"><p id="o"></p>
+<label>Name <input placeholder="Name"></label><p id="o"></p>
 <button onclick="setTimeout(()=>{s.textContent='ready'},2000)">Slow</button><p id="s"></p></body>"""
 
 
@@ -113,7 +113,7 @@ def chunk_one(cap):
 
     def test_recipe_say_and_replay(self):
         out = os.path.join(self.dir, "clips")
-        rec = capture.Recipe(os.path.join(out, "capture.json"))
+        rec = capture.Recipe(os.path.join(self.dir, "capture.json"))   # not in the clips folder
         speech = lambda text, voice, speed: 1.0          # a 1 s line, no TTS needed
         cap = capture.Capture(self.url, out, settle_ms=0, recipe=rec, speech=speech)
         cap.start()
@@ -129,16 +129,32 @@ def chunk_one(cap):
         cap.start_clip("b")
         cap.run_steps([{"do": "type", "target": {"placeholder": "Name"}, "text": "x", "after": 100}])
         cap.stop_clip()
+        cap.start_clip("c", setup=[{"do": "jump", "x": 10, "y": 10}])
+        cap.run_steps([{"do": "type", "target": {"label": "Name", "exact": False}, "text": "y", "after": 100}])
+        cap.stop_clip()
         cap.close()
         saved = capture.Recipe(rec.path)
-        self.assertEqual(saved.names(), ["a", "b"])
+        self.assertEqual(saved.names(), ["a", "b", "c"])
+        self.assertEqual(saved.data["start"]["out_dir"], out)
         self.assertEqual(saved.clip("a")["setup"], [{"do": "jump", "x": 300, "y": 300}])
         self.assertEqual([s["do"] for s in saved.clip("a")["steps"]], ["say", "click", "until_said", "mark"])
         self.assertEqual(saved.data["start"]["url"], self.url)
         lines = []
         done = capture.run_recipe(rec.path, ["b"], emit=lines.append, log=lambda *a: None, speech=speech)
         self.assertEqual([c["name"] for c in done], ["b"])
-        self.assertEqual(lines[:2], ["REPLAY a", "CHUNK b"])
+        self.assertEqual(lines[:2], ["REPLAY a", "CHUNK b"])     # b has no setup: a is replayed first
+        self.assertEqual(os.path.dirname(done[0]["path"]), out)  # the session's clips folder, not the recipe's
+        lines = []
+        capture.run_recipe(rec.path, ["c"], emit=lines.append, log=lambda *a: None, speech=speech)
+        self.assertEqual(lines[0], "CHUNK c")                    # c has setup: nothing replayed
+
+    def test_label_is_exact_by_default(self):
+        cap = capture.Capture(self.url, os.path.join(self.dir, "clips"), settle_ms=0)
+        cap.start()
+        self.addCleanup(cap.close)
+        with self.assertRaisesRegex(capture.CaptureError, "nothing visible matches"):
+            cap.point({"label": "Nam"})
+        cap.point({"label": "Nam", "exact": False})
 
     def test_contact_sheet(self):
         cap = capture.Capture(self.url, os.path.join(self.dir, "clips"), settle_ms=0)
