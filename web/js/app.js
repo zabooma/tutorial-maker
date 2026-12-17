@@ -100,7 +100,7 @@ function renderMedia() {
     const n = uses.get(m.id) || 0;
     const icon = m.kind === 'video' ? '🎬' : m.kind === 'image' ? '🖼' : '🎵';
     const busy = (m.kind === 'video' && !m.proxy) ? el('span', { class: 'badge', title: 'Making a preview copy for smooth scrubbing' }, 'preparing') : null;
-    const thumb = m.thumbs ? el('div', { class: 'mthumb', style: { backgroundImage: `url("${purl('/thumbs/' + m.id)}")`,
+    const thumb = m.thumbs ? el('div', { class: 'mthumb', style: { backgroundImage: `url("${purl('/thumbs/' + m.id + '?v=' + (m.stamp || ''))}")`,
       backgroundSize: m.kind === 'image' ? 'cover' : `${(m.thumbCount || 1) * 100}% 100%` } }) : el('div', { class: 'mthumb icon' }, icon);
     const item = el('div', { class: 'media-item', draggable: 'true', title: `${m.path}\nDrag onto the timeline, or double-click to add at the end.`,
       ondragstart: (e) => { e.dataTransfer.setData('application/x-tm-media', m.id); e.dataTransfer.effectAllowed = 'copy'; },
