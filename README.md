@@ -247,3 +247,7 @@ The `cap` object has the same actions as the steps (`click`, `hover`,
 
 Environment: `TM_PORT` (default 8765), `TM_PROJECTS` (projects folder),
 `TM_VOICEOVER` (TTS command), `TM_FONT` / `TM_FONT_BOLD` (overlay fonts).
+
+## License
+
+[MIT](LICENSE). Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
