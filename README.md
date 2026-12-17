@@ -79,8 +79,13 @@ server running; if it isn't, the app says so.
   American (`a…`) and British (`b…`) English; the default is `af_heart` (set
   `VOICEOVER_VOICE` to change it). To hear them all:
   `PYTHONPATH=. .venv-tts/bin/python -m tutorialmaker.voiceover --samples /tmp/voices`.
-- **Music**: background music is ducked automatically while voiceover plays.
-  Turn this off with the "duck" checkbox on the track.
+- **Audio and Music**: both tracks hold sound files; the difference is the
+  voiceover. **Music** is for background music: it starts at half volume and
+  is turned down automatically (to 35%) while a voiceover plays, then fades
+  back up. Turn this off with the "duck" checkbox on the track. **Audio**
+  keeps its volume the whole time, for sound that should be heard as is
+  (sound effects, recorded narration, a recording's own sound). Imported audio
+  goes on the Audio track; drag a clip between the two to switch.
 - **Export**: renders H.264/AAC MP4 into the project's `exports` folder. Give
   a file name to choose the name there, or a full path to save elsewhere.
 
