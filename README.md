@@ -1,19 +1,46 @@
 # Tutorial Maker
 
-A minimal video editor for screen-recorded tutorials. You put recordings on a
-timeline, add text overlays and generated voiceover (Kokoro, offline), add
-background music, preview everything with sound, and export an MP4. Agents can
-do the same edits through MCP.
+A minimal video editor for screen-recorded tutorials, built so an AI agent
+can make most of the video for you.
+
+It is at its best with **tutorials for browser-based apps**. Point an agent
+(Claude Code, Codex, or any MCP client) at your app's URL, for example a dev
+server on localhost, and describe the tutorial. The agent clicks through the
+app in a headless browser and records each step in full HD with a visible
+cursor. It writes the narration, generates the voiceover offline with Kokoro,
+times each line to the action, and assembles the timeline while you watch the
+edits appear live in the editor. When the app changes, it re-records just the
+clips that are out of date.
+
+It is also a plain editor for recordings you made yourself: put them on a
+timeline, add text overlays, voiceover and background music, preview with
+sound, and export an MP4.
+
+Runs locally on macOS and Linux. Windows is not supported.
+
+![Tutorial Maker editor: media panel, preview, voiceover inspector and timeline](docs/screenshot.png)
 
 ## Setup
 
-Needs `python3`, `ffmpeg`/`ffprobe`, Playwright's Chromium (for app capture;
-`setup.sh` installs it), and the `voiceover` command (Kokoro TTS;
-found on `PATH`, in `~/.local/bin`, or via `TM_VOICEOVER`).
+Needs `git`, `python3` and `ffmpeg`/`ffprobe`:
 
 ```bash
+brew install ffmpeg          # macOS
+sudo apt install ffmpeg      # Debian/Ubuntu
+```
+
+```bash
+git clone https://github.com/zabooma/tutorial-maker.git
+cd tutorial-maker
 ./setup.sh
 ```
+
+`setup.sh` installs the rest into
+`.venv`: Pillow and Playwright's Chromium (for app capture). Voiceover uses
+[Kokoro](https://github.com/thewh1teagle/kokoro-onnx), which goes into its own
+`.venv-tts` (it needs Python 3.10–3.13; set `TM_TTS_PYTHON` to pick one), and
+its model files (about 350 MB) are downloaded once into `models/`. Run it
+again after pulling changes. Then start the editor:
 
 ```bash
 bin/tutorial-maker serve --open
@@ -48,7 +75,10 @@ server running; if it isn't, the app says so.
 - **Voiceover**: use **+ Voiceover** or press V, then type what should be
   said. The audio is generated in the background, and the clip's length
   follows the speech. Changing the text, voice or speed regenerates it. Blank
-  lines add a short pause; `[pause 1.5]` adds a longer one.
+  lines add a short pause; `[pause 1.5]` adds a longer one. Voices are
+  American (`a…`) and British (`b…`) English; the default is `af_heart` (set
+  `VOICEOVER_VOICE` to change it). To hear them all:
+  `PYTHONPATH=. .venv-tts/bin/python -m tutorialmaker.voiceover --samples /tmp/voices`.
 - **Music**: background music is ducked automatically while voiceover plays.
   Turn this off with the "duck" checkbox on the track.
 - **Export**: renders H.264/AAC MP4 into the project's `exports` folder. Give
@@ -65,45 +95,96 @@ server running; if it isn't, the app says so.
 | ← → (⇧) | step one frame (one second) |
 | + − or ⌘-scroll | zoom |
 
-## Importing from CapCut
+## Using it with an agent (MCP)
+
+Register the MCP server from the repository folder (the path must be absolute,
+hence `$PWD`):
 
 ```bash
-bin/tutorial-maker import-capcut "~/Movies/CapCut/User Data/Projects/com.lveditor.draft/<folder>" --voice af_heart
-```
-
-This creates a new project from a CapCut desktop draft and only reads the
-draft. Video clips, title texts, music and audio (with volume and fades) carry
-over. CapCut's text-to-speech clips become voiceover clips, regenerated with
-Kokoro from the same script and starting at the same times. The command lists
-any voiceover that now runs into the next one, and anything it couldn't
-convert (zoom, speed changes, keyframes, stickers, effects). CapCut text sizes
-are converted approximately.
-
-## MCP (agent access)
-
-```bash
-claude mcp add tutorial-maker -- ~/Projects/tutorial-maker/bin/tutorial-maker mcp
+claude mcp add tutorial-maker -- "$PWD/bin/tutorial-maker" mcp
 ```
 
 ```bash
-codex mcp add tutorial-maker -- ~/Projects/tutorial-maker/bin/tutorial-maker mcp
+codex mcp add tutorial-maker -- "$PWD/bin/tutorial-maker" mcp
 ```
 
-The Codex entry also covers Codex in the ChatGPT desktop app. Tools that only
-read (`get_timeline`, `list_projects`, `list_voices`, `get_frame`,
-`export_status`) are marked read-only, so clients can run them without asking.
+The Codex entry also covers Codex in the ChatGPT desktop app. Other MCP
+clients (Claude Desktop, Cursor, …) take the same command in their JSON
+config:
+
+```json
+{"mcpServers": {"tutorial-maker": {"command": "/path/to/tutorial-maker/bin/tutorial-maker", "args": ["mcp"]}}}
+```
 
 The MCP server talks to the running editor and starts it if needed, so an
 agent's edits show up live in the browser and can be undone there. Each agent
 has its own current project: it starts on the project you opened last, and
 `open_project` / `new_project` switch only that agent, so several agents can
-work on different projects at once. Tools:
-`get_timeline`, `list_projects`, `open_project`, `new_project`,
-`import_media`, `remove_media`, `add_clip`, `add_text`, `add_voiceover` (waits and returns the
-real duration), `update_clip`, `split_clip`, `delete_clips`, `close_gap`,
-`set_track`, `update_settings`, `undo`, `redo`, `list_voices`, `get_frame`
-(returns the composited frame as an image), `export_video`, `export_status`,
-`open_editor`, and the app capture tools below.
+work on different projects at once. Tools that only read are marked
+read-only, so clients can run them without asking.
+
+See [Example prompts](#example-prompts) for what to ask.
+
+| Tools | |
+|---|---|
+| Projects | `list_projects`, `open_project`, `new_project`, `update_settings`, `open_editor` |
+| Reading | `get_timeline` (clips, times, marks), `get_frame` (the composited frame as an image), `list_voices` |
+| Media | `import_media`, `remove_media` |
+| Editing | `add_clip`, `add_text`, `add_voiceover` (waits and returns the real duration), `update_clip`, `split_clip`, `delete_clips`, `close_gap`, `set_track`, `place_at_mark`, `undo`, `redo` |
+| Export | `export_video`, `export_status` |
+| App capture | `capture_start`, `capture_inspect`, `capture_screenshot`, `capture_start_clip`, `capture_steps`, `capture_stop_clip`, `capture_review`, `capture_retake`, `capture_run_script`, `capture_status`, `capture_stop` |
+
+## Example prompts
+
+Paste these into your agent and adapt them. The agent works in the editor you
+have open, so you can watch, scrub and undo as it goes.
+
+**A complete tutorial of a web app.** The more you say about the audience and
+the steps, the better the result.
+
+> My app runs at http://localhost:5173. Make a 2–3 minute tutorial for new
+> users called "Getting started". Show how to sign in with the demo account,
+> create a project, add two tasks, and mark one as done. Start with one
+> sentence on what they'll learn and end on the finished board. Use the
+> af_heart voice, keep each narration line short, and let each action finish
+> before the next line starts. Record it in clips, one per step, and review
+> each clip before moving on.
+
+**Plan first, then record.**
+
+> Before recording anything, look at my app at http://localhost:3000 and
+> write a script for a tutorial on the reports page: the clips, what happens
+> in each, and the narration. Wait for my OK, then record it.
+
+**Start the app in a known state.**
+
+> Before each clip, load demo-data.json through `window.app.loadProject`, and
+> set the theme to light in local storage, so every take starts the same way.
+
+**Fix one part after a review.**
+
+> In clip 03, the cursor moves too fast to the Save button and the narration
+> runs into the next step. Slow the move down, hold for a second after saving,
+> and retake just that clip.
+
+**Re-record after the app changed.**
+
+> We renamed "Projects" to "Workspaces" and moved the button into the sidebar.
+> Update the recipe and re-record the clips that show it. Keep the rest.
+
+**Edit recordings you made yourself.**
+
+> Make a new project called "Release notes 2.4". Import the recordings in
+> ~/Desktop/takes and put them on the timeline in name order. Watch them with
+> get_frame and write a short voiceover for each, placed at the start of its
+> clip. Add a title at the start, put ~/Music/calm.mp3 on the music track, and
+> close any gaps.
+
+**Polish and export.**
+
+> Go through the video and check the narration never overlaps and nothing on
+> screen is cut off. Add a text label "Step 2: Export" at 0:42, then export
+> it as getting-started.mp4.
 
 ## Recording app clips
 
@@ -112,6 +193,12 @@ headless Chromium and import each clip, with its named marks, into the
 project. Defaults suit a tutorial series: a 1600×900 page at device scale 1.2
 gives 1920×1080 frames at 30 fps, light color scheme, with a drawn cursor and a
 ring on each click.
+
+A typical session, usually driven by an agent: `capture_start` on the app's
+URL, then for each clip `capture_start_clip`, a few `capture_steps` calls with
+`say` steps for the narration, and `capture_stop_clip` to put it on the
+timeline. `capture_review` checks a take, `capture_retake` redoes one, and
+`capture_stop` closes the browser.
 
 Clip time is virtual. Only cursor moves, clicks, typing and `wait` steps take
 time in the clip, and they play at real speed even when the page renders
@@ -122,7 +209,8 @@ and the time between tool calls are cut, so there is no dead air.
   `color_scheme`, `local_storage` to seed settings before the app loads,
   `ready` to wait for a JS condition). Clips go to the project's `captures`
   folder unless `out_dir` is given.
-- `capture_inspect` lists the page's roles and accessible names;
+- `capture_inspect` lists the page's roles and accessible names, which is
+  what step targets use;
   `capture_screenshot` shows the page.
 - `capture_start_clip` runs the clip's `setup` steps (unrecorded) and starts
   recording; `capture_steps` runs steps; and `capture_stop_clip` encodes the
@@ -158,8 +246,8 @@ is cursor travel time, and `after`/`hold` is the hold afterwards.
 ```json
 [{"do": "click", "target": {"role": "button", "name": "Add", "exact": true}, "ms": 800, "after": 900},
  {"do": "mark", "name": "menu"},
- {"do": "hover", "target": {"text": "3D surface rough"}, "hold": 1200},
- {"do": "type", "target": {"label": "Stepdown"}, "text": "0.5", "tab": true},
+ {"do": "hover", "target": {"text": "Weekly report"}, "hold": 1200},
+ {"do": "type", "target": {"label": "Title"}, "text": "Q3 summary", "tab": true},
  {"do": "wait_for", "js": "() => document.title.includes('ready')", "timeout": 600000},
  {"do": "drag", "from": {"x": 900, "y": 420}, "to": {"x": 950, "y": 490}, "ms": 2500},
  {"do": "scroll", "target": {"x": 950, "y": 560}, "dy": -100, "ticks": 3},
@@ -173,7 +261,7 @@ animating, before a clip starts), `settle` (real wait, cut from the clip),
 passes a file's text, e.g. a project to load), `say` and `until_said`.
 
 ```json
-{"do": "eval", "js": "(t) => window.app.loadProject(t)", "arg_file": "demo.camj"}
+{"do": "eval", "js": "(t) => window.app.loadProject(t)", "arg_file": "demo-project.json"}
 ```
 
 ### Capture scripts
@@ -193,10 +281,10 @@ def setup(cap, chunk):                # optional; runs after each browser launch
     cap.jump_to(800, 450)
 
 def chunk_A1(cap):                    # chunks are recorded in this order
-    cap.start_clip("02-model")
-    cap.click({"role": "tab", "name": "3D view"}, ms=900, after=2500)
-    cap.mark("tools")
-    cap.hover(cap.page.get_by_text("6 mm Endmill").last, hold=2200)   # Playwright locators work too
+    cap.start_clip("02-chart")
+    cap.click({"role": "tab", "name": "Chart"}, ms=900, after=2500)
+    cap.mark("legend")
+    cap.hover(cap.page.get_by_text("Revenue").last, hold=2200)   # Playwright locators work too
     cap.stop_clip()
     cap.save_checkpoint("ck-A1.json", cap.eval("() => window.app.getProject()"))
 
@@ -220,6 +308,18 @@ and the finished clips are imported into the project.
 The `cap` object has the same actions as the steps (`click`, `hover`,
 `move_to`, `type`, `key`, `drag`, `scroll`, `wait`, `settle`, `wait_for`,
 `mark`, `eval`), plus `page` (the Playwright page) and `run_steps(list)`.
+
+## Troubleshooting
+
+- **"Kokoro is not installed" or "model files are missing"**: run
+  `./setup.sh` again. If it warns that Kokoro could not be installed, point
+  it at a Python 3.10–3.13, e.g. `TM_TTS_PYTHON=python3.12 ./setup.sh`.
+- **Port 8765 is in use**: start with `--port 8790`, or set `TM_PORT`
+  (the MCP server reads it too).
+- **Text overlays use the wrong font**: set `TM_FONT` / `TM_FONT_BOLD` to
+  `.ttf` files. The defaults are Arial on macOS and DejaVu Sans on Linux.
+- **App capture fails to start**: `.venv/bin/playwright install
+  chromium-headless-shell`.
 
 ## Tests
 
@@ -246,4 +346,14 @@ The `cap` object has the same actions as the steps (`click`, `hover`,
   audio with Web Audio, using the same fades and ducking as the export.
 
 Environment: `TM_PORT` (default 8765), `TM_PROJECTS` (projects folder),
-`TM_VOICEOVER` (TTS command), `TM_FONT` / `TM_FONT_BOLD` (overlay fonts).
+`TM_MODELS` (Kokoro model folder, default `models/`), `TM_VOICEOVER` (a
+different TTS command taking the same arguments as
+`python -m tutorialmaker.voiceover`), `TM_FONT` / `TM_FONT_BOLD` (overlay fonts).
+
+## License
+
+[MIT](LICENSE). Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Voiceover uses the Kokoro-82M model (Apache-2.0) through kokoro-onnx (MIT),
+which phonemizes with espeak-ng (GPL-3.0). These are downloaded by `setup.sh`,
+not shipped in this repository.
