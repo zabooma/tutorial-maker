@@ -5,6 +5,8 @@ timeline, add text overlays and generated voiceover (Kokoro, offline), add
 background music, preview everything with sound, and export an MP4. Agents can
 do the same edits through MCP.
 
+![Tutorial Maker editor: media panel, preview, voiceover inspector and timeline](docs/screenshot.png)
+
 ## Setup
 
 Needs `python3` and `ffmpeg`/`ffprobe`. `setup.sh` installs the rest into
