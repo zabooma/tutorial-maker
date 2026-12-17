@@ -64,6 +64,32 @@ def cache_paths(cache_dir, media_id):
     }
 
 
+def source_stamp(path):
+    """Size and modification time of a media file, or None when it is missing.
+    It changes when the file is replaced (a retake, a re-export)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return f"{st.st_size}-{st.st_mtime_ns}"
+
+
+def cache_fresh(cache_path, source_path):
+    """True when a preview file exists and was made after its source last changed."""
+    try:
+        return os.path.getmtime(cache_path) >= os.path.getmtime(source_path)
+    except OSError:
+        return False
+
+
+def mark_made_from(cache_path, source_path):
+    """Date a finished preview file no earlier than its source, so cache_fresh
+    holds even when the source carries a time ahead of this clock."""
+    src_ns = os.stat(source_path).st_mtime_ns
+    if os.stat(cache_path).st_mtime_ns < src_ns:
+        os.utime(cache_path, ns=(src_ns, src_ns))
+
+
 def make_proxy(entry, out, on_progress=None):
     """Small H.264 copy with frequent keyframes so the browser preview seeks fast."""
     tmp = out + ".part.mp4"

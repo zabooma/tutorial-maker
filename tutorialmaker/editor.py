@@ -12,6 +12,17 @@ from . import render, textimg, tts
 from .model import OpError, Project
 
 
+MEDIA_WATCH_INTERVAL = 2.0   # seconds between checks for media files changed on disk
+PROBED_FIELDS = ("duration", "width", "height", "hasAudio", "codec", "fps")
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def default_root():
     env = os.environ.get("TM_PROJECTS")
     if env:
@@ -39,6 +50,19 @@ class Hub:
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="media")
         self.tts_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
         self.render_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="render")
+        threading.Thread(target=self._watch_media, name="media-watch", daemon=True).start()
+
+    def _watch_media(self):
+        """Notice media files replaced on disk while their projects are open."""
+        while True:
+            time.sleep(MEDIA_WATCH_INTERVAL)
+            with self.lock:
+                editors = list(self.sessions.values())
+            for ed in editors:
+                try:
+                    ed.check_sources()
+                except Exception:
+                    pass
 
     def list_projects(self):
         out = []
@@ -115,6 +139,7 @@ class Editor:
         self.pool, self.tts_pool, self.render_pool = hub.pool, hub.tts_pool, hub.render_pool
         self.tts_running = {}          # clip id -> (text, voice, speed) being synthesized
         self.render_procs = []
+        self._seen = {}                # media id -> new stamp waiting to settle
 
     def start(self):
         """Catch up on preview files and speech for a project just loaded from disk."""
@@ -201,17 +226,30 @@ class Editor:
         cache = self.project.subdir("cache")
         paths = mediamod.cache_paths(cache, entry["id"])
         project = self.project
-        entry["proxy"] = os.path.isfile(paths["proxy"])
-        entry["peaks"] = os.path.isfile(paths["peaks"])
-        entry["thumbs"] = os.path.isfile(paths["thumbs"])
+        # Preview files older than the media file are from an earlier version
+        # of it (a retake): they count as missing and are made again.
+        src = entry["path"]
+        entry["stamp"] = mediamod.source_stamp(src)
+        entry["proxy"] = mediamod.cache_fresh(paths["proxy"], src)
+        entry["peaks"] = mediamod.cache_fresh(paths["peaks"], src)
+        entry["thumbs"] = mediamod.cache_fresh(paths["thumbs"], src)
         if entry["kind"] == "video":
             entry["thumbCount"] = mediamod.thumb_count(entry)
+
+        stamp = entry["stamp"]
 
         def task(what, fn):
             def run():
                 j = self._job("media", f"{what}: {entry['name']}")
                 try:
                     fn(lambda f: self._job_update(j, progress=round(f, 3)))
+                    if mediamod.source_stamp(src) != stamp:
+                        # The file changed while this was being made: drop it;
+                        # check_sources schedules a new one.
+                        _remove(paths[what])
+                        self._job_update(j, status="done", progress=1.0)
+                        return
+                    mediamod.mark_made_from(paths[what], src)
                     with self.lock:
                         entry[what] = True
                         if self.project is project:
@@ -228,6 +266,37 @@ class Editor:
         if entry["kind"] == "video" and not entry["proxy"] and not os.environ.get("TM_NO_PROXY"):
             task("proxy", lambda prog: mediamod.make_proxy(entry, paths["proxy"], prog))
 
+    def check_sources(self):
+        """Make preview files again for media whose file changed on disk since
+        they were made. A change is acted on once the file has stopped changing
+        for one check, so a clip still being written is not read half-done."""
+        with self.lock:
+            changed = False
+            for m in list(self.project.data["media"].values()):
+                stamp = mediamod.source_stamp(m["path"])
+                if stamp is None or stamp == m.get("stamp"):
+                    self._seen.pop(m["id"], None)
+                    continue
+                if self._seen.get(m["id"]) != stamp:
+                    self._seen[m["id"]] = stamp
+                    continue
+                del self._seen[m["id"]]
+                try:
+                    info = mediamod.probe(m["path"])
+                except mediamod.MediaError:
+                    continue
+                if info["kind"] == m["kind"]:
+                    for k in PROBED_FIELDS:
+                        if k in info and not (m["kind"] == "image" and k == "duration"):
+                            m[k] = info[k]
+                for path in mediamod.cache_paths(self.project.subdir("cache"), m["id"]).values():
+                    _remove(path)
+                self._schedule_media(m)
+                changed = True
+            if changed:
+                self._changed()
+            return changed
+
     def media_file(self, media_id, kind):
         with self.lock:
             m = self.project.data["media"].get(media_id)
@@ -235,9 +304,9 @@ class Editor:
                 return None
             if kind == "src":
                 p = mediamod.cache_paths(self.project.subdir("cache"), media_id)["proxy"]
-                return p if m.get("proxy") and os.path.isfile(p) else m["path"]
+                return p if m.get("proxy") and mediamod.cache_fresh(p, m["path"]) else m["path"]
             p = mediamod.cache_paths(self.project.subdir("cache"), media_id).get(kind)
-            return p if p and os.path.isfile(p) else None
+            return p if p and mediamod.cache_fresh(p, m["path"]) else None
 
     def text_image(self, clip_id):
         with self.lock:
@@ -362,10 +431,7 @@ class Editor:
         cache = p.subdir("cache")
         for m in removed:
             for path in mediamod.cache_paths(cache, m["id"]).values():
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
+                _remove(path)
             m["proxy"] = m["peaks"] = m["thumbs"] = False
         return {"removed": [{"id": m["id"], "name": m["name"], "path": m["path"]} for m in removed]}
 

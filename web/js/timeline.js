@@ -20,8 +20,9 @@ inner.append(ruler, lanes, playheadEl, snapLine);
 scroller.append(inner);
 root.append(headers, scroller);
 
-const peaksCache = new Map();   // mediaId -> {rate, peaks} | 'loading'
-const thumbCache = new Map();   // mediaId -> {img, n, tw}
+const peaksCache = new Map();   // mediaId@stamp -> {rate, peaks} | 'loading'
+const thumbCache = new Map();   // mediaId@stamp -> {img, n, tw}
+const stamped = (m) => m.id + '?v=' + (m.stamp || '');
 let drag = null;
 
 const x2t = (x) => x / store.pxPerSec;
@@ -110,13 +111,14 @@ function clipTitle(c, m) {
 function thumbStrip(c, m) {
   const strip = el('div', { class: 'thumbs' });
   if (!m.thumbs) return strip;
-  let th = thumbCache.get(m.id);
+  const tkey = m.id + '@' + (m.stamp || '');
+  let th = thumbCache.get(tkey);
   if (!th) {
     const img = new Image();
     th = { img, n: m.kind === 'image' ? 1 : (m.thumbCount || 1), ready: false };
     img.onload = () => { th.ready = true; th.tw = img.naturalWidth / th.n; render(); };
-    img.src = purl('/thumbs/' + m.id);
-    thumbCache.set(m.id, th);
+    img.src = purl('/thumbs/' + stamped(m));
+    thumbCache.set(tkey, th);
   }
   if (!th.ready) return strip;
   const h = TRACK_H.video - 2;
@@ -128,7 +130,7 @@ function thumbStrip(c, m) {
     const srcT = m.kind === 'image' ? 0 : c.in + x2t(i * tw);
     const idx = m.kind === 'image' ? 0 : clamp(Math.floor(srcT / m.duration * th.n), 0, th.n - 1);
     strip.append(el('div', { class: 'thumb', style: {
-      width: tw + 'px', backgroundImage: `url("${purl('/thumbs/' + m.id)}")`,
+      width: tw + 'px', backgroundImage: `url("${purl('/thumbs/' + stamped(m))}")`,
       backgroundSize: `${th.img.naturalWidth * scale}px ${h}px`,
       backgroundPosition: `${-idx * tw}px 0` } }));
   }
@@ -139,10 +141,11 @@ function waveform(c, m, h) {
   const cv = el('canvas', { class: 'wave' });
   const width = Math.min(8000, Math.max(1, Math.round(t2x(c.duration))));
   cv.width = width; cv.height = h - 2;
-  const pk = peaksCache.get(m.id);
+  const pkey = m.id + '@' + (m.stamp || '');
+  const pk = peaksCache.get(pkey);
   if (!pk && m.peaks) {
-    peaksCache.set(m.id, 'loading');
-    fetch(purl('/peaks/' + m.id)).then(r => r.json()).then(j => { peaksCache.set(m.id, j); render(); }).catch(() => peaksCache.delete(m.id));
+    peaksCache.set(pkey, 'loading');
+    fetch(purl('/peaks/' + stamped(m))).then(r => r.json()).then(j => { peaksCache.set(pkey, j); render(); }).catch(() => peaksCache.delete(pkey));
   }
   if (pk && pk !== 'loading') {
     const g = cv.getContext('2d');

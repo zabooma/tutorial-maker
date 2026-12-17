@@ -6,7 +6,7 @@ const canvas = document.getElementById('preview');
 const ctx2d = canvas.getContext('2d');
 let actx = null;               // AudioContext, created on first play (needs a user gesture)
 const sources = new Map();     // key -> {el, gain, kind}
-const images = new Map();      // mediaId -> HTMLImageElement
+const images = new Map();      // mediaId@stamp -> HTMLImageElement
 const textImgs = new Map();    // clipId -> {key, img, w, h}
 let wallStart = 0, tStart = 0;
 let textDrag = null;
@@ -37,6 +37,12 @@ function sourceKey(trackId, c) {
   return trackId === 'video' ? 'video:' + c.id : trackId + ':' + c.mediaId;
 }
 
+// The address of a media file's preview: changes when the proxy is ready and
+// when the file is replaced on disk, so the browser never plays a stale copy.
+function mediaSrc(m) {
+  return purl('/media/' + m.id + '?v=' + (m.proxy ? 1 : 0) + '-' + (m.stamp || ''));
+}
+
 function sourceFor(trackId, mediaId, key = trackId + ':' + mediaId) {
   let s = sources.get(key);
   if (s) return s;
@@ -47,8 +53,9 @@ function sourceFor(trackId, mediaId, key = trackId + ':' + mediaId) {
   e.preload = 'auto';
   e.playsInline = true;
   e.crossOrigin = 'anonymous';
-  e.src = purl('/media/' + mediaId + '?v=' + (m.proxy ? 1 : 0));
-  s = { el: e, gain: null, proxy: !!m.proxy, mediaId };
+  const src = mediaSrc(m);
+  e.src = src;
+  s = { el: e, gain: null, src, mediaId };
   sources.set(key, s);
   connect(s);
   return s;
@@ -71,8 +78,10 @@ function ensureAudio() {
 }
 
 function imageFor(mediaId) {
-  let img = images.get(mediaId);
-  if (!img) { img = new Image(); img.src = purl('/media/' + mediaId); images.set(mediaId, img); }
+  const m = media(mediaId);
+  const key = mediaId + '@' + (m?.stamp || '');
+  let img = images.get(key);
+  if (!img) { img = new Image(); img.src = purl('/media/' + mediaId + '?v=' + (m?.stamp || '')); images.set(key, img); }
   return img;
 }
 
@@ -101,15 +110,16 @@ function textImageFor(c) {
   return entry.prev || null;
 }
 
-// When a proxy finishes, switch elements over to it.
+// When a proxy finishes, or a file is replaced on disk, switch elements over.
 export function refreshSources() {
   for (const [key, s] of sources) {
     const m = media(s.mediaId);
     if (!m) continue;
-    if (m.proxy && !s.proxy) {
+    const src = mediaSrc(m);
+    if (src !== s.src) {
       const t = s.el.currentTime;
-      s.proxy = true;
-      s.el.src = purl('/media/' + s.mediaId + '?v=1');
+      s.src = src;
+      s.el.src = src;
       s.el.currentTime = t;
     }
   }
