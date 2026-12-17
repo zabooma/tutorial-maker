@@ -1,0 +1,4 @@
+# Voiceover (Kokoro TTS). Installed into .venv-tts by setup.sh; onnxruntime
+# needs a Python it has wheels for (3.10-3.13 at the time of writing).
+kokoro-onnx>=0.6.1,<0.7
+soundfile>=0.13

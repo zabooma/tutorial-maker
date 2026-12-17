@@ -7,9 +7,11 @@ do the same edits through MCP.
 
 ## Setup
 
-Needs `python3`, `ffmpeg`/`ffprobe`, Playwright's Chromium (for app capture;
-`setup.sh` installs it), and the `voiceover` command (Kokoro TTS;
-found on `PATH`, in `~/.local/bin`, or via `TM_VOICEOVER`).
+Needs `python3` and `ffmpeg`/`ffprobe`. `setup.sh` installs the rest into
+`.venv`: Pillow and Playwright's Chromium (for app capture). Voiceover uses
+[Kokoro](https://github.com/thewh1teagle/kokoro-onnx), which goes into its own
+`.venv-tts` (it needs Python 3.10–3.13; set `TM_TTS_PYTHON` to pick one), and
+its model files (about 350 MB) are downloaded once into `models/`.
 
 ```bash
 ./setup.sh
@@ -64,20 +66,6 @@ server running; if it isn't, the app says so.
 | ⌘Z, ⇧⌘Z | undo, redo |
 | ← → (⇧) | step one frame (one second) |
 | + − or ⌘-scroll | zoom |
-
-## Importing from CapCut
-
-```bash
-bin/tutorial-maker import-capcut "~/Movies/CapCut/User Data/Projects/com.lveditor.draft/<folder>" --voice af_heart
-```
-
-This creates a new project from a CapCut desktop draft and only reads the
-draft. Video clips, title texts, music and audio (with volume and fades) carry
-over. CapCut's text-to-speech clips become voiceover clips, regenerated with
-Kokoro from the same script and starting at the same times. The command lists
-any voiceover that now runs into the next one, and anything it couldn't
-convert (zoom, speed changes, keyframes, stickers, effects). CapCut text sizes
-are converted approximately.
 
 ## MCP (agent access)
 
@@ -246,8 +234,14 @@ The `cap` object has the same actions as the steps (`click`, `hover`,
   audio with Web Audio, using the same fades and ducking as the export.
 
 Environment: `TM_PORT` (default 8765), `TM_PROJECTS` (projects folder),
-`TM_VOICEOVER` (TTS command), `TM_FONT` / `TM_FONT_BOLD` (overlay fonts).
+`TM_MODELS` (Kokoro model folder, default `models/`), `TM_VOICEOVER` (a
+different TTS command taking the same arguments as
+`python -m tutorialmaker.voiceover`), `TM_FONT` / `TM_FONT_BOLD` (overlay fonts).
 
 ## License
 
 [MIT](LICENSE). Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Voiceover uses the Kokoro-82M model (Apache-2.0) through kokoro-onnx (MIT),
+which phonemizes with espeak-ng (GPL-3.0). These are downloaded by `setup.sh`,
+not shipped in this repository.

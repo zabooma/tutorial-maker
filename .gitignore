@@ -6,3 +6,5 @@ __pycache__/
 *.egg-info/
 .env
 .claude/settings.local.json
+models/
+.venv-tts/
