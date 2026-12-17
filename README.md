@@ -1,11 +1,20 @@
 # Tutorial Maker
 
-A minimal video editor for screen-recorded tutorials. You put recordings on a
-timeline, add text overlays and generated voiceover (Kokoro, offline), add
-background music, preview everything with sound, and export an MP4. It can
-also record clips of a web app for you, with a visible cursor and narration
-timed to the actions. Everything you can do in the editor, an AI agent can do
-through MCP, while you watch the edits appear live.
+A minimal video editor for screen-recorded tutorials, built so an AI agent
+can make most of the video for you.
+
+It is at its best with **tutorials for browser-based apps**. Point an agent
+(Claude Code, Codex, or any MCP client) at your app's URL, for example a dev
+server on localhost, and describe the tutorial. The agent clicks through the
+app in a headless browser and records each step in full HD with a visible
+cursor. It writes the narration, generates the voiceover offline with Kokoro,
+times each line to the action, and assembles the timeline while you watch the
+edits appear live in the editor. When the app changes, it re-records just the
+clips that are out of date.
+
+It is also a plain editor for recordings you made yourself: put them on a
+timeline, add text overlays, voiceover and background music, preview with
+sound, and export an MP4.
 
 Runs locally on macOS and Linux. Windows is not supported.
 
@@ -114,17 +123,7 @@ has its own current project: it starts on the project you opened last, and
 work on different projects at once. Tools that only read are marked
 read-only, so clients can run them without asking.
 
-Things to ask an agent:
-
-- "Make a new project called *Intro*, import the recordings in ~/Desktop/takes,
-  and put them on the timeline in name order."
-- "Write a short voiceover for each clip that says what's happening, and place
-  each one at the start of its clip."
-- "Look at the frame at 0:42 and add a title that says *Step 2: Export*."
-- "Record a tutorial of my app at http://localhost:5173: open the settings,
-  switch to dark mode, and narrate each step." (see [Recording app
-  clips](#recording-app-clips))
-- "Export the video as intro.mp4."
+See [Example prompts](#example-prompts) for what to ask.
 
 | Tools | |
 |---|---|
@@ -134,6 +133,58 @@ Things to ask an agent:
 | Editing | `add_clip`, `add_text`, `add_voiceover` (waits and returns the real duration), `update_clip`, `split_clip`, `delete_clips`, `close_gap`, `set_track`, `place_at_mark`, `undo`, `redo` |
 | Export | `export_video`, `export_status` |
 | App capture | `capture_start`, `capture_inspect`, `capture_screenshot`, `capture_start_clip`, `capture_steps`, `capture_stop_clip`, `capture_review`, `capture_retake`, `capture_run_script`, `capture_status`, `capture_stop` |
+
+## Example prompts
+
+Paste these into your agent and adapt them. The agent works in the editor you
+have open, so you can watch, scrub and undo as it goes.
+
+**A complete tutorial of a web app.** The more you say about the audience and
+the steps, the better the result.
+
+> My app runs at http://localhost:5173. Make a 2–3 minute tutorial for new
+> users called "Getting started". Show how to sign in with the demo account,
+> create a project, add two tasks, and mark one as done. Start with one
+> sentence on what they'll learn and end on the finished board. Use the
+> af_heart voice, keep each narration line short, and let each action finish
+> before the next line starts. Record it in clips, one per step, and review
+> each clip before moving on.
+
+**Plan first, then record.**
+
+> Before recording anything, look at my app at http://localhost:3000 and
+> write a script for a tutorial on the reports page: the clips, what happens
+> in each, and the narration. Wait for my OK, then record it.
+
+**Start the app in a known state.**
+
+> Before each clip, load demo-data.json through `window.app.loadProject`, and
+> set the theme to light in local storage, so every take starts the same way.
+
+**Fix one part after a review.**
+
+> In clip 03, the cursor moves too fast to the Save button and the narration
+> runs into the next step. Slow the move down, hold for a second after saving,
+> and retake just that clip.
+
+**Re-record after the app changed.**
+
+> We renamed "Projects" to "Workspaces" and moved the button into the sidebar.
+> Update the recipe and re-record the clips that show it. Keep the rest.
+
+**Edit recordings you made yourself.**
+
+> Make a new project called "Release notes 2.4". Import the recordings in
+> ~/Desktop/takes and put them on the timeline in name order. Watch them with
+> get_frame and write a short voiceover for each, placed at the start of its
+> clip. Add a title at the start, put ~/Music/calm.mp3 on the music track, and
+> close any gaps.
+
+**Polish and export.**
+
+> Go through the video and check the narration never overlaps and nothing on
+> screen is cut off. Add a text label "Step 2: Export" at 0:42, then export
+> it as getting-started.mp4.
 
 ## Recording app clips
 
