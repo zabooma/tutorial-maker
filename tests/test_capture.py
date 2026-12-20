@@ -24,7 +24,7 @@ PAGE = """<!doctype html><body style="margin:0;font:20px sans-serif">
 def probe(path):
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                           "stream=width,height,r_frame_rate:format=duration", "-of", "json", path],
-                         capture_output=True, text=True, check=True).stdout
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
     return json.loads(out)
 
 
@@ -32,7 +32,7 @@ class MarksTest(unittest.TestCase):
     def test_read_marks(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
-        with open(os.path.join(d, "a.marks.json"), "w") as fh:
+        with open(os.path.join(d, "a.marks.json"), "w", encoding="utf-8") as fh:
             json.dump({"duration": 5.0, "open": 1.25, "end": 4.5}, fh)
         self.assertEqual(capture.read_marks(os.path.join(d, "a.mp4")), {"open": 1.25, "end": 4.5})
         self.assertIsNone(capture.read_marks(os.path.join(d, "missing.mp4")))
@@ -54,7 +54,7 @@ class RecordTest(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
         page = os.path.join(self.dir, "page.html")
-        with open(page, "w") as fh:
+        with open(page, "w", encoding="utf-8") as fh:
             fh.write(PAGE)
         self.url = "file://" + page
 
@@ -91,7 +91,7 @@ class RecordTest(unittest.TestCase):
     def test_script_restarts_a_chunk_after_a_renderer_crash(self):
         flag = os.path.join(self.dir, "crashed")
         script = os.path.join(self.dir, "shoot.py")
-        with open(script, "w") as fh:
+        with open(script, "w", encoding="utf-8") as fh:
             fh.write(f"""import os
 URL = {self.url!r}
 OPTIONS = {{"settle_ms": 0}}

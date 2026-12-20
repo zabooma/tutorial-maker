@@ -21,6 +21,8 @@ import re
 import sys
 import urllib.request
 
+from . import oscompat
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS_DIR = os.environ.get("TM_MODELS") or os.path.join(ROOT, "models")
 RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
@@ -59,9 +61,9 @@ def download(emit=print):
         urllib.request.urlretrieve(RELEASE + name, tmp)
         got = _sha256(tmp)
         if got != FILES[name]:
-            os.remove(tmp)
+            oscompat.remove(tmp)
             raise SystemExit(f"{name}: checksum mismatch (got {got})")
-        os.replace(tmp, dest)
+        oscompat.replace(tmp, dest)
     emit(f"models ready in {MODELS_DIR}")
 
 

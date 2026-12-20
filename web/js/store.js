@@ -117,6 +117,11 @@ export function duckAt(t) {
 
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+// Shortcut labels are written the Mac way; elsewhere ⌘ is Ctrl and ⇧ is Shift.
+export const keys = (s) => MAC ? s
+  : s.replace(/⇧⌘/g, 'Ctrl+Shift+').replace(/⌘ \+ /g, 'Ctrl + ').replace(/⌘↵/g, 'Ctrl+Enter').replace(/⌘/g, 'Ctrl+').replace(/⇧/g, 'Shift');
+
 export function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {

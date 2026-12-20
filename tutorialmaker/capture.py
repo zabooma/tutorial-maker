@@ -20,6 +20,8 @@ import subprocess
 import sys
 import time
 
+from . import oscompat
+
 CHROMIUM_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 
 CURSOR_CSS = """#__cur{position:fixed;z-index:2147483647;pointer-events:none;width:22px;height:22px;left:0;top:0;transform:translate(-3px,-2px)}
@@ -109,7 +111,7 @@ class Clip:
                         data = fh.read()
                 proc.stdin.write(data)
             proc.stdin.close()
-        except BrokenPipeError:
+        except OSError:   # ffmpeg stopped reading; its exit code and message follow
             pass
         err = proc.stderr.read().decode(errors="replace")
         proc.stderr.close()
@@ -118,7 +120,7 @@ class Clip:
         if proc.returncode:
             raise CaptureError("ffmpeg failed: " + err.strip()[-400:])
         duration = round(t_end - self.t0, 2)
-        with open(os.path.join(self.out_dir, f"{self.name}.marks.json"), "w") as fh:
+        with open(os.path.join(self.out_dir, f"{self.name}.marks.json"), "w", encoding="utf-8") as fh:
             json.dump({"duration": duration, **self.marks, **({"lines": self.lines} if self.lines else {})}, fh)
         r = {"path": out, "name": self.name, "duration": duration, "frames": len(self.frames),
              "marks": dict(self.marks)}
@@ -157,8 +159,7 @@ class Capture:
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
-            raise CaptureError("Playwright is not installed: run setup.sh again, or "
-                               ".venv/bin/pip install playwright && .venv/bin/playwright install chromium")
+            raise CaptureError(f"Playwright is not installed: run {oscompat.SETUP} again")
         os.makedirs(self.out_dir, exist_ok=True)
         self._pw = sync_playwright().start()
         try:
@@ -444,7 +445,7 @@ class Capture:
     # -- checkpoints (JSON files a script uses to restart a chunk)
     def save_checkpoint(self, path, data):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8") as fh:
             fh.write(data if isinstance(data, str) else json.dumps(data))
 
     # -- clips
@@ -493,6 +494,12 @@ class Capture:
             raise CaptureError("no clip is recording")
         self.settle(150)   # let the last frames of the clip arrive
         clip, t_end = self.clip, self.t
+        if not clip.frames:
+            # Chromium sends frames only when the page repaints. Nothing moved
+            # in this clip, so one still shows all of it.
+            p = os.path.join(clip.dir, "still.jpg")
+            self.page.screenshot(path=p, type="jpeg", quality=92)
+            clip.frames.append((p, 0.0))   # clamped to the clip's start
         try:
             self.cdp.send("Page.stopScreencast")
         finally:
@@ -549,7 +556,7 @@ class Capture:
         elif do == "eval":
             arg = s.get("arg")
             if s.get("arg_file"):
-                with open(self.path(s["arg_file"]), errors="replace") as fh:
+                with open(self.path(s["arg_file"]), errors="replace", encoding="utf-8") as fh:
                     arg = fh.read()
             return self.eval(s["js"], arg)
         elif do == "say":
@@ -588,7 +595,7 @@ def read_marks(media_path):
     """The marks saved next to a recorded clip, or None."""
     p = os.path.splitext(media_path)[0] + ".marks.json"
     try:
-        with open(p) as fh:
+        with open(p, encoding="utf-8") as fh:
             d = json.load(fh)
     except (OSError, ValueError):
         return None
@@ -604,7 +611,7 @@ def read_lines(media_path):
     """Narration lines (from say steps) saved next to a recorded clip."""
     p = os.path.splitext(media_path)[0] + ".marks.json"
     try:
-        with open(p) as fh:
+        with open(p, encoding="utf-8") as fh:
             return json.load(fh).get("lines") or []
     except (OSError, ValueError):
         return []
@@ -665,7 +672,7 @@ class Recipe:
         self.path = os.path.abspath(os.path.expanduser(path))
         self.data = {"version": 1, "start": {}, "clips": []}
         if os.path.isfile(self.path):
-            with open(self.path) as fh:
+            with open(self.path, encoding="utf-8") as fh:
                 self.data = json.load(fh)
 
     def clip(self, name):
@@ -688,9 +695,9 @@ class Recipe:
     def save(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         tmp = self.path + ".tmp"
-        with open(tmp, "w") as fh:
+        with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(self.data, fh, indent=1)
-        os.replace(tmp, self.path)
+        oscompat.replace(tmp, self.path)
 
 
 def run_recipe(path, names=None, start_from=None, retries=2, out_dir=None, emit=print, log=None, speech=None):

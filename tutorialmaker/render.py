@@ -4,11 +4,13 @@ The layering matches the browser preview: the video track (later clips on
 top) over black, then text overlays; all audio-bearing clips are mixed, and
 the music track is ducked while voiceover clips play.
 """
+import functools
 import os
+import re
 import subprocess
 import tempfile
 
-from . import textimg
+from . import oscompat, textimg
 
 SR = 48000
 DUCK_RAMP = 0.3
@@ -194,11 +196,20 @@ def build(project, out, t0=0.0, t1=None, still=False):
     return _finish(args, graph, f"[{vlast}]", "[aout]", out, T=T)
 
 
+@functools.lru_cache(maxsize=None)
+def _graph_option():
+    """The option that reads the filter graph from a file; ffmpeg 7 renamed it."""
+    out = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, encoding="utf-8",
+                         errors="replace").stdout
+    m = re.match(r"ffmpeg version n?(\d+)\.", out)
+    return "-filter_complex_script" if m and int(m[1]) < 7 else "-/filter_complex"
+
+
 def _finish(args, graph, vlabel, alabel, out, still=False, T=None):
     fd, script = tempfile.mkstemp(prefix="tm_graph_", suffix=".txt")
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(graph)
-    args += ["-/filter_complex", script, "-map", vlabel]
+    args += [_graph_option(), script, "-map", vlabel]
     if still:
         args += ["-frames:v", "1", "-q:v", "3", out]
     else:
@@ -214,7 +225,7 @@ def run(project, out, on_progress=None, cancel=None, t0=0.0, t1=None):
     tmp_out = out + ".part.mp4"
     args[-1] = tmp_out
     try:
-        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
         if cancel is not None:
             cancel.append(proc)
         for line in proc.stdout:
@@ -227,20 +238,20 @@ def run(project, out, on_progress=None, cancel=None, t0=0.0, t1=None):
         code = proc.wait()
         if code != 0:
             if os.path.exists(tmp_out):
-                os.remove(tmp_out)
-            raise RenderError("cancelled" if code < 0 else (err.strip()[-600:] or "ffmpeg failed"))
-        os.replace(tmp_out, out)
+                oscompat.remove(tmp_out)
+            raise RenderError("cancelled" if code < 0 or getattr(proc, "cancelled", False) else (err.strip()[-600:] or "ffmpeg failed"))
+        oscompat.replace(tmp_out, out)
         return out
     finally:
-        os.remove(script)
+        oscompat.remove(script)
 
 
 def still(project, t, out):
     args, script = build(project, out, t0=t, still=True)
     try:
-        p = subprocess.run(args, capture_output=True, text=True)
+        p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if p.returncode != 0:
             raise RenderError(p.stderr.strip()[-600:] or "ffmpeg failed")
         return out
     finally:
-        os.remove(script)
+        oscompat.remove(script)

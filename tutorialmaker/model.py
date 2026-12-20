@@ -14,6 +14,8 @@ import os
 import secrets
 import time
 
+from . import oscompat
+
 TRACK_KINDS = ("video", "text", "voice", "audio", "music")
 
 # Which media kinds a track accepts.
@@ -126,7 +128,7 @@ class Project:
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.data, f, indent=1)
-        os.replace(tmp, self.path)
+        oscompat.replace(tmp, self.path)
 
     def subdir(self, name):
         d = os.path.join(self.dir, name)

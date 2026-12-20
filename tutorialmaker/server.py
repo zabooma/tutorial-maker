@@ -4,6 +4,7 @@ It listens on 127.0.0.1 only. POST requests must carry an `X-TM: 1` header,
 which a web page from another site cannot send without our permission, and
 the Host header must be localhost, which blocks DNS-rebinding tricks.
 """
+import base64
 import json
 import mimetypes
 import os
@@ -18,7 +19,7 @@ import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import textimg, tts
+from . import oscompat, textimg, tts
 from .editor import Hub
 from .media import MediaError
 from .model import OpError
@@ -26,7 +27,20 @@ from .render import RenderError
 from .tts import TTSError
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+# Windows takes these from the registry, which other programs change; browsers
+# refuse modules that are not served as JavaScript.
+for _ext, _type in ((".js", "text/javascript"), (".css", "text/css"), (".mp4", "video/mp4"),
+                    (".wav", "audio/wav"), (".png", "image/png")):
+    mimetypes.add_type(_type, _ext)
 DEFAULT_PORT = int(os.environ.get("TM_PORT", "8765"))
+WINDOWS_PICKER = """
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+Add-Type -AssemblyName System.Windows.Forms
+$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false}
+$d = New-Object System.Windows.Forms.OpenFileDialog -Property @{Multiselect = $true; Title = 'Import media'}
+if ($d.ShowDialog($owner) -eq 'OK') { $d.FileNames | ForEach-Object { [Console]::WriteLine($_) } }
+$owner.Dispose()
+"""
 USER_ERRORS = (OpError, MediaError, RenderError, TTSError, KeyError, ValueError)
 
 
@@ -36,13 +50,21 @@ def pick_files():
         script = ('set f to choose file with prompt "Import media" with multiple selections allowed\n'
                   'set out to ""\nrepeat with x in f\nset out to out & POSIX path of x & linefeed\nend repeat\n'
                   'return out')
-        p = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+        p = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    elif oscompat.WINDOWS:
+        # The owner window keeps the dialog in front of the browser.
+        code = base64.b64encode(WINDOWS_PICKER.encode("utf-16-le")).decode()
+        p = subprocess.run(["powershell", "-NoProfile", "-STA", "-EncodedCommand", code],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        if p.returncode != 0:
+            raise OpError("could not open the file chooser; drop files on the media panel instead")
     elif shutil.which("zenity"):
         p = subprocess.run(["zenity", "--file-selection", "--multiple", "--separator=\n", "--title=Import media"],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
     elif shutil.which("kdialog"):
         p = subprocess.run(["kdialog", "--getopenfilename", os.path.expanduser("~"), "--multiple", "--separate-output"],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
     else:
         raise OpError("no file chooser available; drop files on the media panel instead")
     return [l for l in p.stdout.splitlines() if l.strip()] if p.returncode == 0 else []
@@ -51,8 +73,46 @@ def pick_files():
 def reveal(path):
     if platform.system() == "Darwin":
         subprocess.Popen(["open", "-R", path])
+    elif oscompat.WINDOWS:
+        subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
     else:
         subprocess.Popen(["xdg-open", os.path.dirname(path)])
+
+
+def _chunks(path, start, length, size=1 << 20):
+    """Part of a file, piece by piece. A browser may take minutes to read a
+    video, and on Windows an open file cannot be replaced by a new preview or
+    take, so there the file is closed between pieces."""
+    f = open(path, "rb")
+    try:
+        st = os.fstat(f.fileno())
+        stamp = (st.st_size, st.st_mtime_ns)
+        pos, end = start, start + length
+        while pos < end:
+            if f.closed:
+                try:
+                    f = open(path, "rb")
+                except OSError:
+                    return
+                st = os.fstat(f.fileno())
+                if (st.st_size, st.st_mtime_ns) != stamp:
+                    return   # replaced meanwhile: the browser asks again
+            f.seek(pos)
+            data = f.read(min(size, end - pos))
+            if oscompat.WINDOWS:
+                f.close()
+            if not data:
+                return
+            pos += len(data)
+            yield data
+    finally:
+        f.close()
+
+
+class HTTPServer(ThreadingHTTPServer):
+    # On Windows "reuse address" would let two editors share one port.
+    allow_reuse_address = not oscompat.WINDOWS
+    allow_reuse_port = False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -127,18 +187,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command == "HEAD":
             return
-        with open(path, "rb") as f:
-            f.seek(start)
-            left = length
-            try:
-                while left > 0:
-                    chunk = f.read(min(1 << 20, left))
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-                    left -= len(chunk)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+        try:
+            for chunk in _chunks(path, start, length):
+                self.wfile.write(chunk)
+        except ConnectionError:
+            pass
 
     # ---------- GET ----------
 
@@ -301,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 f.write(chunk)
                 left -= len(chunk)
-        os.replace(dest + ".part", dest)
+        oscompat.replace(dest + ".part", dest)
         return self._send(200, ed.import_paths([dest]))
 
 
@@ -314,7 +367,7 @@ def _msg(e):
 def serve(port=DEFAULT_PORT, open_browser=False, root=None):
     Handler.hub = Hub(root)
     Handler.port = port
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    httpd = HTTPServer(("127.0.0.1", port), Handler)
     httpd.daemon_threads = True
     url = f"http://127.0.0.1:{port}/"
     print(f"Tutorial Maker running at {url}  (projects in {Handler.hub.root})", flush=True)

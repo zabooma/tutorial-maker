@@ -10,6 +10,8 @@ Bug reports and pull requests are welcome.
   .venv/bin/python -m unittest discover tests
   ```
 
+  On Windows: `.venv\Scripts\python.exe -m unittest discover tests`.
+
 - Keep changes focused; one topic per PR.
 
 By contributing you agree that your contributions are licensed under the

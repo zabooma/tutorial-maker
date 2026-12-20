@@ -1,10 +1,11 @@
-import { store, purl, onChange, emit, project, media, duration, findClip, track, api, op, toast, fmtTime, el, setPlayhead, clipEnd, toFrame } from './store.js';
+import { store, keys, purl, onChange, emit, project, media, duration, findClip, track, api, op, toast, fmtTime, el, setPlayhead, clipEnd, toFrame } from './store.js';
 import * as player from './player.js';
 import * as timeline from './timeline.js';
 import * as inspector from './inspector.js';
 import { voiceSelect } from './inspector.js';
 
 const $ = (id) => document.getElementById(id);
+for (const id of ['undo', 'redo']) $(id).title = keys($(id).title);
 
 // ---------- live state from the server ----------
 
@@ -246,7 +247,7 @@ function voiceDialog() {
     if (c) { store.selection = new Set([c.id]); emit({ type: 'selection' }); }
   };
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add().then(r => r !== false && m.close()); } });
-  const m = modal('Add voiceover', body, [['Cancel'], ['Add (⌘↵)', add, 'primary']]);
+  const m = modal('Add voiceover', body, [['Cancel'], [keys('Add (⌘↵)'), add, 'primary']]);
 }
 
 // Each window shows the project named in its URL, so several can be open at once.

@@ -17,6 +17,7 @@ import urllib.request
 
 from .server import DEFAULT_PORT
 from . import capture as capmod
+from . import oscompat
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -325,10 +326,10 @@ class Client:
 
     def _start_server(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        env = dict(os.environ, PYTHONPATH=root)
-        log = open(os.path.join(os.path.expanduser("~"), ".tutorial-maker.log"), "a")
-        subprocess.Popen([sys.executable, "-m", "tutorialmaker", "serve", "--port", str(self.port)],
-                         cwd=root, env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
+        env = dict(os.environ, PYTHONPATH=root, PYTHONUTF8="1")
+        log = open(os.path.join(os.path.expanduser("~"), ".tutorial-maker.log"), "a", encoding="utf-8")
+        oscompat.popen_background([sys.executable, "-m", "tutorialmaker", "serve", "--port", str(self.port)],
+                         cwd=root, env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
         for _ in range(50):
             time.sleep(0.2)
             try:
@@ -536,13 +537,13 @@ class Server:
 
     def _anchors(self):
         try:
-            with open(self._anchors_path()) as fh:
+            with open(self._anchors_path(), encoding="utf-8") as fh:
                 return json.load(fh)
         except (OSError, ValueError):
             return {}
 
     def _save_anchors(self, anchors):
-        with open(self._anchors_path(), "w") as fh:
+        with open(self._anchors_path(), "w", encoding="utf-8") as fh:
             json.dump(anchors, fh, indent=1)
 
     def _import_recording(self, rec, add_to_timeline, start, ripple):
@@ -784,8 +785,8 @@ class Server:
             root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             job_id = "cap_%d" % (len(self.jobs) + 1)
             log_path = os.path.join(os.path.dirname(script), f".capture-{job_id}-{int(time.time())}.log")
-            log = open(log_path, "w")
-            proc = subprocess.Popen(cmd, cwd=root, env=dict(os.environ, PYTHONPATH=root, PYTHONUNBUFFERED="1"),
+            log = open(log_path, "w", encoding="utf-8")
+            proc = subprocess.Popen(cmd, cwd=root, env=dict(os.environ, PYTHONPATH=root, PYTHONUNBUFFERED="1", PYTHONUTF8="1"),
                                     stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             self.jobs[job_id] = {"proc": proc, "log": log_path, "import": a.get("import", True), "imported": {},
                                  "started": time.time()}
@@ -824,7 +825,7 @@ class Server:
         end = time.time() + wait
         while job["proc"].poll() is None and time.time() < end:
             time.sleep(0.5)
-        with open(job["log"], errors="replace") as fh:
+        with open(job["log"], errors="replace", encoding="utf-8") as fh:
             lines = fh.read().splitlines()
         clips = [json.loads(l[5:]) for l in lines if l.startswith("CLIP ")]
         for c in clips:
@@ -881,6 +882,8 @@ def annotate(tool):
 
 def main(port=None):
     srv = Server(port or DEFAULT_PORT)
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     out = sys.stdout
 
     def send(msg):
