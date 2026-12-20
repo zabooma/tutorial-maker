@@ -16,11 +16,13 @@ It is also a plain editor for recordings you made yourself: put them on a
 timeline, add text overlays, voiceover and background music, preview with
 sound, and export an MP4.
 
-Runs locally on macOS and Linux. Windows support is experimental.
+Runs locally on macOS and Linux, and on Windows (experimental).
 
 ![Tutorial Maker editor: media panel, preview, voiceover inspector and timeline](docs/screenshot.png)
 
 ## Setup
+
+### macOS and Linux
 
 Needs `git`, `python3` and `ffmpeg`/`ffprobe`:
 
@@ -33,34 +35,39 @@ sudo apt install ffmpeg      # Debian/Ubuntu
 git clone https://github.com/zabooma/tutorial-maker.git
 cd tutorial-maker
 ./setup.sh
+bin/tutorial-maker serve --open
 ```
 
-On Windows, in PowerShell:
+### Windows (experimental)
+
+Tested on Windows 11, on Intel/AMD and on ARM64. In PowerShell, install Git,
+Python and ffmpeg (the first `winget` run asks you to accept its terms):
 
 ```powershell
 winget install Git.Git Python.Python.3.13 Gyan.FFmpeg
 ```
 
-Open a new terminal so they are found, then:
+Close PowerShell and open a new one so these are found, then:
 
 ```powershell
 git clone https://github.com/zabooma/tutorial-maker.git
 cd tutorial-maker
 powershell -ExecutionPolicy Bypass -File setup.ps1
+bin\tutorial-maker.cmd serve --open
 ```
+
+Everywhere below, use `bin\tutorial-maker.cmd` where the examples say
+`bin/tutorial-maker`.
+
+### What setup installs
 
 The setup script installs the rest into
 `.venv`: Pillow and Playwright's Chromium (for app capture). Voiceover uses
 [Kokoro](https://github.com/thewh1teagle/kokoro-onnx), which goes into its own
 `.venv-tts` (it needs Python 3.10–3.13; set `TM_TTS_PYTHON` to pick one), and
 its model files (about 350 MB) are downloaded once into `models/`. Run it
-again after pulling changes. Then start the editor:
-
-```bash
-bin/tutorial-maker serve --open
-```
-
-On Windows the command is `bin\tutorial-maker.cmd`, here and below.
+again after pulling changes. The first voiceover takes a little longer while
+the model loads.
 
 The editor runs at http://127.0.0.1:8765/. Projects are saved automatically
 under `~/Movies/TutorialMaker` (or `~/Videos/TutorialMaker`), one folder per
