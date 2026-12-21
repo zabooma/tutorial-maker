@@ -36,7 +36,7 @@ class CacheFreshTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d)
         src, cache = os.path.join(d, "a.mp4"), os.path.join(d, "a.proxy.mp4")
         for p in (src, cache):
-            open(p, "w").close()
+            open(p, "w", encoding="utf-8").close()
         now = time.time()
         os.utime(src, (now, now))
         os.utime(cache, (now + 5, now + 5))
@@ -49,10 +49,10 @@ class CacheFreshTest(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         src = os.path.join(d, "a.mp4")
-        with open(src, "w") as f:
+        with open(src, "w", encoding="utf-8") as f:
             f.write("one")
         first = mediamod.source_stamp(src)
-        with open(src, "w") as f:
+        with open(src, "w", encoding="utf-8") as f:
             f.write("three")
         self.assertNotEqual(first, mediamod.source_stamp(src))
         self.assertIsNone(mediamod.source_stamp(os.path.join(d, "missing")))

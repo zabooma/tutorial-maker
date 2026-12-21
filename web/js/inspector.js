@@ -1,5 +1,5 @@
 // Inspector: properties of the selected clip, or project settings when nothing is selected.
-import { store, project, media, findClip, op, el, fmtTime, toast } from './store.js';
+import { store, project, media, findClip, op, el, fmtTime, toast, keys } from './store.js';
 
 const root = document.getElementById('inspector');
 let shownFor = null;
@@ -130,7 +130,7 @@ function voicePanel(c) {
   put(
     el('h3', {}, 'Voiceover'),
     status,
-    field('Script', ta, 'Blank lines add a short pause; [pause 1.5] adds a longer one. ⌘/Ctrl+Enter applies.'),
+    field('Script', ta, 'Blank lines add a short pause; [pause 1.5] adds a longer one. ' + keys('⌘↵') + ' applies.'),
     el('div', { class: 'actions' }, el('button', { class: 'primary', onclick: apply }, 'Update speech')),
     el('div', { class: 'row2' },
       field('Voice', voiceSelect(c.voice, v => upd(c, { voice: v }))),
@@ -161,7 +161,7 @@ function projectPanel() {
         ['⌘C / ⌘X / ⌘V', 'copy / cut / paste at playhead'], ['⌘D', 'duplicate'], ['⌘Z / ⇧⌘Z', 'undo / redo'],
         ['← →', 'step one frame (⇧ = 1 s)'], ['Home / End', 'jump to start / end'], ['+ / −', 'zoom'],
         ['⌘ + scroll', 'zoom around cursor'], ['T', 'add text at playhead'], ['V', 'add voiceover at playhead']]
-        .map(([k, d]) => el('div', {}, el('kbd', {}, k), d))),
+        .map(([k, d]) => el('div', {}, el('kbd', {}, keys(k)), keys(d)))),
   );
 }
 

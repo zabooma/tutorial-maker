@@ -8,7 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import media as mediamod
-from . import render, textimg, tts
+from . import oscompat, render, textimg, tts
 from .model import OpError, Project
 
 
@@ -18,7 +18,7 @@ PROBED_FIELDS = ("duration", "width", "height", "hasAudio", "codec", "fps")
 
 def _remove(path):
     try:
-        os.remove(path)
+        oscompat.remove(path)
     except OSError:
         pass
 
@@ -34,7 +34,9 @@ def default_root():
 
 
 def slug(name):
-    s = re.sub(r"[^A-Za-z0-9._ -]+", "", name).strip().replace(" ", "-")
+    s = re.sub(r"[^A-Za-z0-9._ -]+", "", name).strip().rstrip(". ").replace(" ", "-")
+    if re.fullmatch(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", s, re.I):
+        s = "_" + s   # names Windows reserves for devices
     return s or "untitled"
 
 
@@ -76,7 +78,7 @@ class Hub:
     def last_folder(self):
         """The most recently opened project (used when no project is named)."""
         last = os.path.join(self.root, ".last")
-        name = open(last).read().strip() if os.path.isfile(last) else None
+        name = open(last, encoding="utf-8").read().strip() if os.path.isfile(last) else None
         if name and os.path.isfile(os.path.join(self.root, name, "project.json")):
             return name
         projects = self.list_projects()
@@ -85,7 +87,7 @@ class Hub:
         return self.new_project("Untitled").key
 
     def _remember(self, folder):
-        with open(os.path.join(self.root, ".last"), "w") as f:
+        with open(os.path.join(self.root, ".last"), "w", encoding="utf-8") as f:
             f.write(folder)
 
     def get(self, folder=None):
@@ -573,6 +575,7 @@ class Editor:
     def cancel_render(self):
         for proc in self.render_procs:
             if proc.poll() is None:
+                proc.cancelled = True   # on Windows the exit code does not tell
                 proc.terminate()
         return True
 
@@ -584,5 +587,5 @@ class Editor:
         render.still(snapshot, float(t), out)
         with open(out, "rb") as f:
             data = f.read()
-        os.remove(out)
+        oscompat.remove(out)
         return data

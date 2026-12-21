@@ -4,9 +4,10 @@ Set TM_VOICEOVER to use another command with the same arguments instead.
 """
 import hashlib
 import os
-import shlex
 import subprocess
 import threading
+
+from . import oscompat
 
 DEFAULT_VOICE = os.environ.get("VOICEOVER_VOICE", "af_heart")
 _voices = None
@@ -21,22 +22,22 @@ def command():
     """The voiceover command as an argument list."""
     env = os.environ.get("TM_VOICEOVER")
     if env:
-        return shlex.split(env)
+        return oscompat.split_command(env)
     from . import voiceover
     missing = voiceover.missing_models()
     if missing:
-        raise TTSError("Kokoro model files are missing; run setup.sh "
+        raise TTSError(f"Kokoro model files are missing; run {oscompat.SETUP} "
                        "(or python -m tutorialmaker.voiceover --download)")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    py = os.path.join(root, ".venv-tts", "bin", "python")
+    py = oscompat.venv_python(os.path.join(root, ".venv-tts"))
     if not os.path.isfile(py):
-        raise TTSError("Kokoro is not installed; run setup.sh")
+        raise TTSError(f"Kokoro is not installed; run {oscompat.SETUP}")
     return [py, "-m", "tutorialmaker.voiceover"]
 
 
 def _env():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    env = dict(os.environ)
+    env = dict(os.environ, PYTHONUTF8="1")
     env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     return env
 
@@ -46,7 +47,7 @@ def voices():
     with _lock:
         if _voices is None:
             try:
-                out = subprocess.run(command() + ["--list"], capture_output=True, text=True, check=True, env=_env()).stdout
+                out = subprocess.run(command() + ["--list"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, env=_env()).stdout
             except subprocess.CalledProcessError as e:
                 raise TTSError(e.stderr.strip()[-300:] or "voiceover --list failed")
             _voices = [v.strip() for v in out.splitlines() if v.strip()]
@@ -66,8 +67,8 @@ def synthesize(text, voice, speed, out_dir):
         return out
     tmp = out + ".part.wav"
     proc = subprocess.run(command() + ["-", "-v", voice, "-s", f"{speed}", "-o", tmp],
-                          input=text, capture_output=True, text=True, env=_env())
+                          input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", env=_env())
     if proc.returncode != 0 or not os.path.isfile(tmp):
         raise TTSError((proc.stderr or proc.stdout).strip()[-300:] or "voiceover failed")
-    os.replace(tmp, out)
+    oscompat.replace(tmp, out)
     return out

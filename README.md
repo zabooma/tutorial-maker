@@ -16,11 +16,13 @@ It is also a plain editor for recordings you made yourself: put them on a
 timeline, add text overlays, voiceover and background music, preview with
 sound, and export an MP4.
 
-Runs locally on macOS and Linux. Windows is not supported.
+Runs locally on macOS and Linux, and on Windows (experimental).
 
 ![Tutorial Maker editor: media panel, preview, voiceover inspector and timeline](docs/screenshot.png)
 
 ## Setup
+
+### macOS and Linux
 
 Needs `git`, `python3` and `ffmpeg`/`ffprobe`:
 
@@ -33,18 +35,39 @@ sudo apt install ffmpeg      # Debian/Ubuntu
 git clone https://github.com/zabooma/tutorial-maker.git
 cd tutorial-maker
 ./setup.sh
+bin/tutorial-maker serve --open
 ```
 
-`setup.sh` installs the rest into
+### Windows (experimental)
+
+Tested on Windows 11, on Intel/AMD and on ARM64. In PowerShell, install Git,
+Python and ffmpeg (the first `winget` run asks you to accept its terms):
+
+```powershell
+winget install Git.Git Python.Python.3.13 Gyan.FFmpeg
+```
+
+Close PowerShell and open a new one so these are found, then:
+
+```powershell
+git clone https://github.com/zabooma/tutorial-maker.git
+cd tutorial-maker
+powershell -ExecutionPolicy Bypass -File setup.ps1
+bin\tutorial-maker.cmd serve --open
+```
+
+Everywhere below, use `bin\tutorial-maker.cmd` where the examples say
+`bin/tutorial-maker`.
+
+### What setup installs
+
+The setup script installs the rest into
 `.venv`: Pillow and Playwright's Chromium (for app capture). Voiceover uses
 [Kokoro](https://github.com/thewh1teagle/kokoro-onnx), which goes into its own
 `.venv-tts` (it needs Python 3.10–3.13; set `TM_TTS_PYTHON` to pick one), and
 its model files (about 350 MB) are downloaded once into `models/`. Run it
-again after pulling changes. Then start the editor:
-
-```bash
-bin/tutorial-maker serve --open
-```
+again after pulling changes. The first voiceover takes a little longer while
+the model loads.
 
 The editor runs at http://127.0.0.1:8765/. Projects are saved automatically
 under `~/Movies/TutorialMaker` (or `~/Videos/TutorialMaker`), one folder per
@@ -89,6 +112,8 @@ server running; if it isn't, the app says so.
 - **Export**: renders H.264/AAC MP4 into the project's `exports` folder. Give
   a file name to choose the name there, or a full path to save elsewhere.
 
+On Windows and Linux, ⌘ is Ctrl.
+
 | Keys | |
 |---|---|
 | Space | play / pause |
@@ -113,6 +138,12 @@ claude mcp add tutorial-maker -- "$PWD/bin/tutorial-maker" mcp
 codex mcp add tutorial-maker -- "$PWD/bin/tutorial-maker" mcp
 ```
 
+On Windows, in PowerShell (the same for `codex mcp add`):
+
+```powershell
+claude mcp add tutorial-maker -- cmd /c "$PWD\bin\tutorial-maker.cmd" mcp
+```
+
 The Codex entry also covers Codex in the ChatGPT desktop app. Other MCP
 clients (Claude Desktop, Cursor, …) take the same command in their JSON
 config:
@@ -120,6 +151,9 @@ config:
 ```json
 {"mcpServers": {"tutorial-maker": {"command": "/path/to/tutorial-maker/bin/tutorial-maker", "args": ["mcp"]}}}
 ```
+
+On Windows use `"command": "cmd"` and
+`"args": ["/c", "C:\\path\\to\\tutorial-maker\\bin\\tutorial-maker.cmd", "mcp"]`.
 
 The MCP server talks to the running editor and starts it if needed, so an
 agent's edits show up live in the browser and can be undone there. Each agent
@@ -318,11 +352,12 @@ The `cap` object has the same actions as the steps (`click`, `hover`,
 
 - **"Kokoro is not installed" or "model files are missing"**: run
   `./setup.sh` again. If it warns that Kokoro could not be installed, point
-  it at a Python 3.10–3.13, e.g. `TM_TTS_PYTHON=python3.12 ./setup.sh`.
+  it at a Python 3.10–3.13, e.g. `TM_TTS_PYTHON=python3.12 ./setup.sh`. On Windows, run `setup.ps1`
+  again after `winget install Python.Python.3.13`.
 - **Port 8765 is in use**: start with `--port 8790`, or set `TM_PORT`
   (the MCP server reads it too).
 - **Text overlays use the wrong font**: set `TM_FONT` / `TM_FONT_BOLD` to
-  `.ttf` files. The defaults are Arial on macOS and DejaVu Sans on Linux.
+  `.ttf` files. The defaults are Arial on macOS and Windows, and DejaVu Sans on Linux.
 - **App capture fails to start**: `.venv/bin/playwright install
   chromium-headless-shell`.
 
@@ -331,6 +366,9 @@ The `cap` object has the same actions as the steps (`click`, `hover`,
 ```bash
 .venv/bin/python -m unittest discover tests
 ```
+
+On Windows: `.venv\Scripts\python.exe -m unittest discover tests`. GitHub
+Actions runs them on Windows, macOS and Linux for every pull request.
 
 ## How it works
 

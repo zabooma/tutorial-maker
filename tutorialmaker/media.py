@@ -6,6 +6,8 @@ import math
 import os
 import subprocess
 
+from . import oscompat
+
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 PEAKS_PER_SEC = 50
 THUMB_H = 54
@@ -29,7 +31,7 @@ def probe(path):
     try:
         out = subprocess.run(
             ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path],
-            capture_output=True, text=True, check=True).stdout
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
     except subprocess.CalledProcessError as e:
         raise MediaError(f"ffprobe could not read {os.path.basename(path)}: {e.stderr.strip()[:200]}")
     info = json.loads(out)
@@ -99,7 +101,7 @@ def make_proxy(entry, out, on_progress=None):
     cmd += ["-c:a", "aac", "-b:a", "128k"] if entry.get("hasAudio") else ["-an"]
     cmd += ["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", tmp]
     _run_with_progress(cmd, entry["duration"], on_progress)
-    os.replace(tmp, out)
+    oscompat.replace(tmp, out)
 
 
 def make_peaks(entry, out):
@@ -114,7 +116,7 @@ def make_peaks(entry, out):
     for i in range(0, len(samples), step):
         chunk = samples[i:i + step]
         peaks.append(min(100, int(max(abs(min(chunk)), abs(max(chunk))) * 100 + 0.5)))
-    with open(out, "w") as f:
+    with open(out, "w", encoding="utf-8") as f:
         json.dump({"rate": PEAKS_PER_SEC, "peaks": peaks}, f, separators=(",", ":"))
 
 
@@ -136,7 +138,7 @@ def make_thumbs(entry, out):
 
 
 def _run_with_progress(cmd, total, on_progress):
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     for line in proc.stdout:
         if line.startswith("out_time_us=") and on_progress and total:
             try:

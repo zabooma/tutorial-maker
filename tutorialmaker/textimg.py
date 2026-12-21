@@ -9,12 +9,15 @@ import os
 
 from PIL import Image, ImageDraw, ImageFont
 
+_WINFONTS = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Fonts")
 FONT_CANDIDATES = {
     False: ["/System/Library/Fonts/Supplemental/Arial.ttf",
+            os.path.join(_WINFONTS, "arial.ttf"),
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
             "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf"],
     True: ["/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+           os.path.join(_WINFONTS, "arialbd.ttf"),
            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf"],
@@ -73,7 +76,7 @@ def render(clip, width, height, cache_dir):
     out = os.path.join(cache_dir, f"text_{key}.png")
     meta = out + ".json"
     if os.path.isfile(out) and os.path.isfile(meta):
-        with open(meta) as f:
+        with open(meta, encoding="utf-8") as f:
             w, h = json.load(f)
         return out, w, h
 
@@ -102,7 +105,7 @@ def render(clip, width, height, cache_dir):
         y = pad + line_h * (i + 0.5)
         d.text((x, y), line, font=font, fill=color, anchor="lm")
     img.save(out)
-    with open(meta, "w") as f:
+    with open(meta, "w", encoding="utf-8") as f:
         json.dump([box_w, box_h], f)
     return out, box_w, box_h
 

@@ -1,0 +1,53 @@
+name: Tests
+on:
+  push:
+    branches: [master, "feat/**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Cache the voice model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: kokoro-v1.0
+          enableCrossOsArchive: true
+      - name: Install ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg fonts-dejavu-core
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - name: Setup (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: ./setup.sh
+      - name: Setup (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: powershell -ExecutionPolicy Bypass -File setup.ps1
+      - name: Chromium libraries (Linux)
+        if: runner.os == 'Linux'
+        run: .venv/bin/playwright install-deps chromium-headless-shell
+      - name: Tests (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: .venv/bin/python -W ignore -m unittest discover -v tests
+      - name: Tests (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: .venv\Scripts\python.exe -W ignore -m unittest discover -v tests
